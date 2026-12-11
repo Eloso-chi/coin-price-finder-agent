@@ -64,6 +64,21 @@ describe('GET /api/special-marks', () => {
     expect(res.body.marks).toEqual([]);
   });
 
+  test('returns no marks for a US coin when the form sends blank weight, metal and mint', async () => {
+    const res = await request(createApp()).get('/api/special-marks')
+      .query('program=washington+quarter&year=1950&metal=&weight=&finish=proof&mint=');
+    expect(res.status).toBe(200);
+    expect(res.body.marks).toEqual([]);
+    expect(res.body.requiresSelection).toBe(false);
+  });
+
+  test('treats a blank year as not supplied', async () => {
+    const res = await request(createApp()).get('/api/special-marks')
+      .query('program=washington+quarter&year=&weight=&finish=proof');
+    expect(res.status).toBe(200);
+    expect(res.body.marks).toEqual([]);
+  });
+
   test.each([
     [{ year: ['2015', '2016'] }],
     [{ year: '20x5' }],
