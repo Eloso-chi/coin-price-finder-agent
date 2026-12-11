@@ -26,7 +26,7 @@ public/
 src/
   routes/                  19 Express route modules
   services/                28 service modules; `pricingService.priceCoin()` backs `/api/price` and deterministic AI pricing, while batch and bulk currently call `valuationService.computeValuation()` directly
-  utils/                   18 shared modules, including explicit-weight parsing, durable leases, Greysheet scheduling, and versioned product identity resolution
+  utils/                   22 shared modules, including explicit-weight parsing, durable leases, Greysheet scheduling, versioned product identity resolution, and bar identity/premium helpers
   middleware/              4 request/auth/logging middleware modules
   schemas/                 Price response and AI tool argument schemas
   data/                    10 static reference modules, including the versioned bullion special-mark registry
@@ -39,7 +39,7 @@ docs/BACKLOG.rules.md      Backlog governance rules, approval gates, PR hygiene 
 docs/testing/test-monitor.md  Test Monitor usage guide & command reference
 .github/agents/            14 Copilot agents (see root AGENTS.md)
 .github/prompts/           6 slash-command prompts (/review-deep, /apply-approved, /pre-commit, /test-coverage, /onboard, /pricing-health)
-.github/skills/            7 shared workflow/domain skill directories
+.github/skills/            13 skill directories (7 shared workflow/domain reference skills + 6 explicit-invocation skills)
 __tests__/                 Jest suites plus fixtures/helpers/setup; run `npm test -- --runInBand` for the current discovered count
 ```
 
