@@ -38,10 +38,35 @@ describe('#326H exceljs minimatch override', () => {
       /node_modules\/(archiver-utils|rimraf|readdir-glob|zip-stream)\//.test(key)
       && /node_modules\/minimatch$/.test(key)
     ));
-    expect(chain.length).toBeGreaterThanOrEqual(3);
+    expect(chain.length).toBeGreaterThanOrEqual(1);
     for (const key of chain) {
       expect({ key, patched: atLeastPatched(lock.packages[key].version) }).toEqual({ key, patched: true });
     }
+  });
+
+  test('package.json pins patched unzipper and glob for the exceljs chain', () => {
+    expect(pkg.overrides.unzipper).toBe('^0.12.5');
+    expect(pkg.overrides.glob).toBe('^15.0.3');
+  });
+
+  test('lockfile resolves no unzipper at or below the Zip Slip range and no glob at or below 14.0.5', () => {
+    const versionsOf = (name) => Object.keys(lock.packages)
+      .filter((key) => key.endsWith(`node_modules/${name}`))
+      .map((key) => ({ key, version: lock.packages[key].version }));
+    const compare = (a, b) => {
+      const pa = a.split('.').map(Number);
+      const pb = b.split('.').map(Number);
+      for (let i = 0; i < 3; i += 1) {
+        if (pa[i] !== pb[i]) return pa[i] - pb[i];
+      }
+      return 0;
+    };
+    const unzippers = versionsOf('unzipper');
+    const globs = versionsOf('glob');
+    expect(unzippers.length).toBeGreaterThanOrEqual(1);
+    expect(globs.length).toBeGreaterThanOrEqual(1);
+    for (const entry of unzippers) expect({ ...entry, patched: compare(entry.version, '0.12.3') > 0 }).toEqual({ ...entry, patched: true });
+    for (const entry of globs) expect({ ...entry, patched: compare(entry.version, '14.0.5') > 0 }).toEqual({ ...entry, patched: true });
   });
 
   test('workbook write then load round-trips through the zip stack', async () => {

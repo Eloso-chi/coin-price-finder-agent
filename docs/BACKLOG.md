@@ -228,7 +228,9 @@ Items marked DONE are kept for historical reference.
 
 ---
 
-### #326H. Resolve npm audit failures blocking CI on main [P1 -- SECURITY / CI] -- PROPOSED 2026-10-31
+### #326H. Resolve npm audit failures blocking CI on main [P1 -- SECURITY / CI] -- IMPLEMENTED 2026-12-11
+
+**Resolution (2026-12-11):** The advisory set grew to 9 (6 moderate, 3 high): the original `minimatch` chain, plus `unzipper` Zip Slip (GHSA-2756-j7rr-9464, high), `glob` (GHSA-c6wh-w8c3-cv3g) and `fast-xml-parser`. Fixed without the breaking exceljs downgrade: `npm audit fix` (patched `minimatch` and `fast-xml-parser`), plus `overrides` pinning `unzipper@^0.12.5` and `glob@^15.0.3` under the exceljs chain. `npm audit --audit-level=moderate --omit=dev` now reports 0 vulnerabilities. `__tests__/exceljsMinimatchOverride.test.js` now also pins the `unzipper` and `glob` fixes; its lockfile minimatch copy-count floor dropped from 3 to 1 because the tree deduplicated (every remaining copy is asserted patched).
 
 **Origin:** PR #358 CI (2026-10-31). The `test` job fails in "Audit dependencies" (`npm audit --audit-level=moderate --omit=dev`) with 8 moderate advisories: `minimatch` (GHSA-g3hv-75wg-m249, denial of service via globparts amplification) and its dependents `glob`, `archiver-utils`, `archiver`, `readdir-glob`, `zip-stream`, `rimraf` and `exceljs`. The same failure reproduces on main's lockfile; main's previous deploy run (the #357 merge) passed, so the advisory is new.
 
