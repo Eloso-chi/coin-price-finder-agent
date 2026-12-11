@@ -206,7 +206,7 @@ Read the first 50 lines of each to understand the module interface (80 lines for
 9. `src/data/lunarReference.js` -- Perth / Royal / RAMint lunar comparison
 10. `src/data/specialMarksRegistry.js` -- versioned bullion privy/special-mark definitions, applicability, and provenance
 
-**Utils (all 18):**
+**Utils (all 22):**
 1. `src/utils/filters.js` -- deny lists, denomination detection, series conflicts, two-way composition mismatch (silver/clad)
 2. `src/utils/cosmosClient.js` -- Cosmos DB client singleton
 3. `src/utils/blobClient.js` -- Blob Storage client
@@ -225,6 +225,10 @@ Read the first 50 lines of each to understand the module interface (80 lines for
 16. `src/utils/explicitWeight.js` -- shared explicit-ounce parsing and contradictory-weight validation for import and freshness paths
 17. `src/utils/durableLease.js` -- heartbeat lease and fencing for scheduled work across workers
 18. `src/utils/greysheetRefreshSchedule.js` -- validates the Greysheet refresh interval and determines whether it is due
+19. `src/utils/barIdentity.js` -- bar identity (series / brand / generic) shared by `/api/bar-price`, `/api/price`, and `/api/pricing-batch` (#333H)
+20. `src/utils/barPremiumStats.js` -- pure bar-listing classification and per-segment premium statistics (#333H)
+21. `src/utils/spotLookup.js` -- pure spot-on-date lookup shared by `metalsHistoryService` and `scripts/bar-premiums.js`
+22. `src/utils/usTypeSeed.js` -- US type seed loader and in-memory injection for the freshness report (#334H)
 
 **Middleware (all 4) + Schemas:**
 1. `src/middleware/requireAdminOrKey.js` -- guards admin routes (JWT or ADMIN_API_KEY)
