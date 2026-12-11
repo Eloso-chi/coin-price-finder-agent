@@ -18,10 +18,13 @@ router.get('/', (req, res) => {
     && (typeof req.query[field] !== 'string' || req.query[field].length > 100))) {
     return res.status(400).json({ error: 'Special-mark lookup context is invalid' });
   }
-  if ((req.query.year != null && (typeof req.query.year !== 'string' || !/^\d{4}$/.test(req.query.year)))
-    || (req.query.weight != null && (typeof req.query.weight !== 'string'
-      || !/^\d{1,3}(?:\.\d{1,6})?$/.test(req.query.weight)
-      || Number(req.query.weight) <= 0 || Number(req.query.weight) > 100))) {
+  // The web form always sends year/weight, empty when the user left them blank.
+  const year = req.query.year === '' ? undefined : req.query.year;
+  const weight = req.query.weight === '' ? undefined : req.query.weight;
+  if ((year != null && (typeof year !== 'string' || !/^\d{4}$/.test(year)))
+    || (weight != null && (typeof weight !== 'string'
+      || !/^\d{1,3}(?:\.\d{1,6})?$/.test(weight)
+      || Number(weight) <= 0 || Number(weight) > 100))) {
     return res.status(400).json({ error: 'Special-mark lookup context is invalid' });
   }
   if (!req.query.program) {
@@ -30,9 +33,9 @@ router.get('/', (req, res) => {
   const resolvedMetal = req.query.metal || inferProgramMetal(req.query.program);
   const context = {
     program: req.query.program,
-    year: req.query.year,
+    year,
     metal: resolvedMetal,
-    weight: req.query.weight,
+    weight,
     finish: req.query.finish,
     mint: req.query.mint,
     denomination: req.query.denomination || inferProgramDenomination(req.query.program, resolvedMetal),
