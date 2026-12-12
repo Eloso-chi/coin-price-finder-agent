@@ -687,10 +687,13 @@ src/services/           adminService, alertService, auctionPriceService,
                         numistaService, pcgsQuotaService, pcgsService,
                         prefetchScheduler, pricingService, terapeakQuotaService,
                         terapeakService, valuationService
-src/utils/              blobClient, cache, cachePath, coinIntent,
-                        coinMetalProfile, cosmosClient, excelMapper, filters,
-                        gracefulShutdown, logger, redactForPublic,
-                        responseValidator, stats, versionHash
+src/utils/              barIdentity, barPremiumStats, blobClient, cache,
+                        cachePath, coinIntent, coinMetalProfile, cosmosClient,
+                        durableLease, excelMapper, explicitWeight, filters,
+                        gracefulShutdown, greysheetRefreshSchedule, logger,
+                        productIdentityResolver, redactForPublic,
+                        responseValidator, spotLookup, stats, usTypeSeed,
+                        versionHash
 src/middleware/         optionalAdminContext, requestId, requestLogger,
                         requireAdminOrKey
 src/data/               Static coin, PCGS, key-date, mintage, and series data

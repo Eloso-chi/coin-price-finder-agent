@@ -43,11 +43,14 @@ not merge regardless of test coverage.
    when an export overwrote the merged CSV with a page-1-only file.
    Scraper-side rule lives in `scripts/terapeak-export.py`; the rule is
    here so anyone editing the ingestion path is aware.
-3. **All disk writes from `terapeakService.js` MUST be guarded by
-   `NODE_ENV=test`.** `saveStore()` (L55) and `saveMetaSidecar()` (L79)
-   both have this guard. Adding a new write path without the guard is
-   what caused INC-002. The guard returns immediately during tests
-   without I/O.
+3. **Tests must never write real repository or operator state from
+   `terapeakService.js`.** `saveStore()` (L92) and `saveMetaSidecar()`
+   (L175) return immediately under `NODE_ENV=test`, and the sidecar path
+   can be redirected to a temp directory with `META_PATH`. `NODE_ENV=test`
+   alone is not proof of isolation: every new write path needs a no-op at
+   the storage boundary, an injected mock, or a temporary path, plus a
+   focused isolation test. Adding a write path without this is what caused
+   INC-002.
 4. **`lookupComps` runs a chain of guards before fuzzy scoring.** The
    guards (year, weight, metal, mint-origin, specialty, grade) are not
    optimization heuristics -- they are correctness gates. Loosening any
@@ -90,8 +93,8 @@ not merge regardless of test coverage.
 | `purgeStaleCSVs(folderPath, maxDays)` | L813-860 | Delete CSV files (+ companion `.meta`) where all comps are older than `maxDays` |
 | `autoImportFolder(folderPath)` | L1650-1750+ | Auto-import CSVs from folder; progress in JSON sidecar |
 | `autoImportFromBlob()` | L1750-1858 | Auto-import CSVs from Azure Blob; mirrors `autoImportFolder` |
-| `saveStore()` | L52-65 | Debounced (500 ms) write to `cache/terapeak_sold.json`; **NODE_ENV=test guard at L55** |
-| `saveMetaSidecar()` | L78-114 | Debounced (500 ms) write to git-tracked `data/terapeak-meta.json`; **NODE_ENV=test guard at L79**; normalizes keys before write |
+| `saveStore()` | L92+ | Debounced (500 ms) write to `cache/terapeak_sold.json`; **NODE_ENV=test no-op at L95** |
+| `saveMetaSidecar()` | L175+ | Debounced (500 ms) write to git-tracked `data/terapeak-meta.json` (path overridable via `META_PATH`); **NODE_ENV=test no-op at L176**; normalizes keys before write |
 | `loadMetaSidecar()` | L390-428 | Read aggregationMeta from sidecar at startup |
 | `hydrateMetaFromCosmos()` | L430-475 | Read aggregationMeta markers from Cosmos at startup; non-fatal on error |
 | `updateDatasetMeta(searchTerm, metaUpdates)` | L865-882 | Update aggregationMeta without importing comps (for `noDataAt` / `noDataCount`) |
@@ -215,8 +218,9 @@ Run this checklist BEFORE writing code:
       `docs/memory/numismatic-terminology.md` MANDATORY contract and
       `docs/WASTE-LEDGER.md` INC-013 (Mistakes + Rules Added).
 - [ ] If editing `saveStore` / `saveMetaSidecar` or adding any disk
-      write: you have verified the `NODE_ENV=test` guard at L55 / L79
-      and you will replicate it.
+      write: you have verified the `NODE_ENV=test` no-op at L95 / L176
+      and the `META_PATH` redirect, and you will add an isolation test
+      for the new path.
 - [ ] If editing CSV write path in `scripts/terapeak-export.py`: you
       have read `docs/WASTE-LEDGER.md` INC-001 and confirmed your code
       uses `_merge_csv()` with shrink guard.
