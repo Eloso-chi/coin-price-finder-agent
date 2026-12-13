@@ -266,10 +266,22 @@ describe('committed seed file (data/research/us-type-seed.json)', () => {
     expect(loaded.terms.filter((t) => excluded.test(t.term)).map((t) => t.term)).toEqual([]);
   });
 
+  test('phase 0 queues separate silver and clad proof terms for both modern pilot issues', () => {
+    const pilot = (t) => t.group === 'proof-singles-modern-pilot';
+    const expected = [
+      '2024-S Celia Cruz Quarter Clad Proof',
+      '2024-S Celia Cruz Quarter Silver Proof',
+      '2024-S Kennedy Half Dollar Clad Proof',
+      '2024-S Kennedy Half Dollar Silver Proof',
+    ];
+    expect(loaded.terms.filter(pilot).map((t) => t.term).sort()).toEqual(expected);
+    expect(selectSeedTerms(loaded.terms, 0).filter(pilot).map((t) => t.term).sort()).toEqual(expected);
+  });
+
   describe('pre-1965 Jefferson, Roosevelt and Kennedy coins (#335H)', () => {
     const named = /\b(jefferson|kennedy|roosevelt)\b/i;
     const yearOf = (t) => Number((t.term.match(/\b(\d{4})\b/) || [])[1]);
-    const terms = loaded.terms.filter((t) => named.test(t.term));
+    const terms = loaded.terms.filter((t) => named.test(t.term) && t.group !== 'proof-singles-modern-pilot');
 
     test('are limited to the groups that name them, each with a probe', () => {
       expect([...new Set(terms.map((t) => t.group))].sort()).toEqual([

@@ -688,6 +688,10 @@
     {"term":"1941 Walking Liberty Half Dollar Proof","group":"proof-singles-1936-42","rank":17,"phase":3},
     {"term":"1942 Walking Liberty Half Dollar Proof","group":"proof-singles-1936-42","rank":17,"phase":3},
     {"term":"1936 Buffalo Nickel Proof","group":"proof-singles-1936-42","rank":17,"phase":3},
-    {"term":"1937 Buffalo Nickel Proof","group":"proof-singles-1936-42","rank":17,"phase":3}
+    {"term":"1937 Buffalo Nickel Proof","group":"proof-singles-1936-42","rank":17,"phase":3},
+    {"term":"2024-S Celia Cruz Quarter Clad Proof","group":"proof-singles-modern-pilot","rank":9,"phase":0},
+    {"term":"2024-S Celia Cruz Quarter Silver Proof","group":"proof-singles-modern-pilot","rank":9,"phase":0},
+    {"term":"2024-S Kennedy Half Dollar Clad Proof","group":"proof-singles-modern-pilot","rank":9,"phase":0},
+    {"term":"2024-S Kennedy Half Dollar Silver Proof","group":"proof-singles-modern-pilot","rank":9,"phase":0}
   ]
 }
