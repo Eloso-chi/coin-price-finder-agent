@@ -262,8 +262,41 @@ describe('committed seed file (data/research/us-type-seed.json)', () => {
   });
 
   test('excluded modern clad and circulation types are not seeded', () => {
-    const excluded = /\b(jefferson|kennedy|roosevelt|sacagawea|presidential|susan|lincoln memorial|union shield)\b/i;
+    const excluded = /\b(sacagawea|presidential|susan|lincoln memorial|union shield)\b/i;
     expect(loaded.terms.filter((t) => excluded.test(t.term)).map((t) => t.term)).toEqual([]);
+  });
+
+  describe('pre-1965 Jefferson, Roosevelt and Kennedy coins (#335H)', () => {
+    const named = /\b(jefferson|kennedy|roosevelt)\b/i;
+    const yearOf = (t) => Number((t.term.match(/\b(\d{4})\b/) || [])[1]);
+    const terms = loaded.terms.filter((t) => named.test(t.term));
+
+    test('are limited to the groups that name them, each with a probe', () => {
+      expect([...new Set(terms.map((t) => t.group))].sort()).toEqual([
+        'jefferson-nickel-1938-64', 'proof-singles-1936-42', 'proof-singles-1950-64',
+      ]);
+      for (const group of new Set(terms.map((t) => t.group))) {
+        expect(loaded.terms.some((t) => t.group === group && t.phase === 0)).toBe(true);
+      }
+    });
+
+    test('never reach the clad era: every year is 1964 or earlier, and Kennedy is the 1964 proof only', () => {
+      expect(terms.filter((t) => !(yearOf(t) >= 1938 && yearOf(t) <= 1964)).map((t) => t.term)).toEqual([]);
+      const kennedy = terms.filter((t) => /kennedy/i.test(t.term)).map((t) => t.term);
+      expect(kennedy).toEqual(['1964 Kennedy Half Dollar Proof']);
+    });
+
+    test('Jefferson business strikes skip 1942-45, which the silver war nickel datasets already cover', () => {
+      const strikes = terms.filter((t) => t.group === 'jefferson-nickel-1938-64');
+      expect(strikes).toHaveLength(23);
+      expect(strikes.filter((t) => yearOf(t) >= 1942 && yearOf(t) <= 1945).map((t) => t.term)).toEqual([]);
+    });
+
+    test('Roosevelt dime terms are 1950-64 proofs only', () => {
+      const roosevelt = terms.filter((t) => /roosevelt/i.test(t.term));
+      expect(roosevelt).toHaveLength(15);
+      expect(roosevelt.every((t) => /\bProof$/.test(t.term) && yearOf(t) >= 1950 && yearOf(t) <= 1964)).toBe(true);
+    });
   });
 });
 

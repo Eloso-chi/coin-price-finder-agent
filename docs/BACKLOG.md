@@ -7,11 +7,42 @@ Items marked DONE are kept for historical reference.
 
 ## Scraping & Data Pipeline
 
+### #335H. Seed pre-1965 Jefferson nickels and individual proof coins; align H seeding with current main [P2 -- DATA-COVERAGE / SCRAPER] -- PARTIAL 2026-12-13
+
+**Origin:** Production report 2026-12-12: pricing "1950-P Washington Quarter Proof" returned an asking-prices-only FMV (32 active eBay listings, almost all slabbed NGC/PCGS proofs, 0 sold comps, confidence 46). Checked against production with `GET /api/terapeak/lookup?q=...`: the query resolved to the `1950-D Washington quarter` dataset (9 comps), and `1955 Franklin Half Dollar Proof` resolved to `1955-D Franklin half dollar` (2 comps); `1960 Lincoln Cent Proof` and `1950 Jefferson Nickel` found no dataset.
+
+**Problem:**
+1. **Individual proof coins were never targeted.** #334H seeds proof sets (`proof-sets-1950-64`, `proof-sets-1936-42`) but no individual proof coin, and the tracked datasets hold only a few proofs by accident (a plain year search returns the newest 50 sales, mostly uncirculated). Proofs need their own search terms; the exporter already appends `-NGC -PCGS -graded -slab -certified` to proof terms without a grade suffix, so these collect raw proofs only.
+2. **Jefferson nickels were excluded as "modern clad".** The #334H scope list and `usTypeSeed.test.js` banned Jefferson, Roosevelt and Kennedy terms. Pre-1965 Jefferson nickels (1938-41, 1946-64) are not clad; only the silver war nickels (1942-45) have datasets.
+3. **H seeding runs old code.** On H, `~/.env.surface` sets `TERAPEAK_US_SEED_PHASE=3`. The WSL clone `~/cpf/coin-price-finder-agent` is 465 commits behind main (at PR #158) and has no `scripts/us-type-seed-status.js`; the clone `~/cpf/coin-price-finder-agent-main-clean-20261028` (PR #384, 18 commits behind main when checked) shows all 551 seed terms collected as of its 2026-11-07 meta. The VS Code task runs `bash scripts/terapeak-operator.sh --loop` through `wsl.exe` with `cwd` set to the workspace folder; which working tree it executes was not confirmed.
+
+**Implementation (2026-12-13):** `data/research/us-type-seed.json` gains 133 terms in three groups (684 terms in 34 groups; phase 0 is now 64 terms):
+- `jefferson-nickel-1938-64` (rank 4, shared with the wheat cent gaps): 23 year terms for 1938-41 and 1946-64 (1942-45 are covered by the silver war datasets); probes `1939` and `1950`, the rest phase 1.
+- `proof-singles-1950-64` (rank 9): Lincoln cent, Jefferson nickel, Roosevelt dime and Washington quarter proofs 1950-64, Franklin half proofs 1950-63 and the 1964 Kennedy half proof (75 terms); probes `1950 Washington Quarter Proof`, `1955 Franklin Half Dollar Proof`, `1960 Lincoln Cent Proof` and `1957 Roosevelt Dime Proof`, the rest phase 2.
+- `proof-singles-1936-42` (rank 17): Lincoln cent, Jefferson nickel, Mercury dime, Washington quarter and Walking Liberty half proofs 1936-42 plus Buffalo nickel proofs 1936-37 (35 terms); probes `1936 Walking Liberty Half Dollar Proof` and `1939 Washington Quarter Proof`, the rest phase 3.
+Ranks are shared with groups of similar expected volume; Phase 0 probes replace them with measured comp counts, and groups that probe thin or empty are dropped as in #334H. `usTypeSeed.test.js` replaces the blanket Jefferson/Kennedy/Roosevelt ban with a bounded rule: those names appear only in the three groups above, years 1938-1964, Kennedy only as the 1964 proof, Roosevelt only as 1950-64 proofs, and Jefferson strikes never in 1942-45. Sacagawea, Presidential, Susan B. Anthony, Lincoln Memorial and Union Shield terms remain banned.
+
+**Not done:**
+- Run the new terms on H: bring the working tree the operator executes up to current main (the two WSL clones above have local changes to `cache/greysheet_history.json`, `data/terapeak-meta.json` and, in the newer one, `data/research/us-type-seed.json`, so they were not touched), then check `node scripts/us-type-seed-status.js` and `GET /api/terapeak/lookup`.
+- Graded proof terms (for example `1950 Washington Quarter PR65`) are not seeded; raw proofs only.
+- `lookupComps` returned a different series or mint for several queries in production: `1938 Jefferson Nickel` -> `1938-D Buffalo Nickel`, `1950 Washington Quarter Proof` -> `1950-D Washington quarter`, `1955 Franklin Half Dollar Proof` -> `1955-D Franklin half dollar`. Whether the downstream series and mint filters always discard those comps was not verified; investigate before relying on these datasets.
+
+**Acceptance criteria:**
+- After H runs the new terms, `us-type-seed.json` probe results (viable at 10 or more comps) are recorded here and non-viable groups are dropped.
+- `GET /api/terapeak/lookup?q=1950 Washington Quarter Proof` resolves to a proof dataset, and `/api/price` for the 1950-P proof quarter shows sold comps.
+- No seeded key collides with an existing key or trips the contradictory-weight guard (covered by tests).
+
+**Files:** `data/research/us-type-seed.json`; `__tests__/usTypeSeed.test.js`; `docs/runbooks/local-scraper-wsl2.md`; `docs/BACKLOG.md`.
+
+**Related:** #334H, #316H.
+
+---
+
 ### #334H. Collect history for untracked US coin types and Mint sets, ranked by likely eBay volume [P3 -- DATA-COVERAGE / SCRAPER] -- PARTIAL 2026-11-05
 
 **Origin:** Coverage review on 2026-11-05 (H machine) of the 5,383 dataset keys in `data/terapeak-meta.json` against the US type list and the Mint annual-set record. The tracked universe is mostly world bullion (Libertad, Maple Leaf, Lunar, Panda, Philharmonic) plus a deep core of Morgan, Barber, Walking Liberty, Mercury and Seated types.
 
-**Problem:** Many official US types have no dataset, and several tracked types have large year gaps. Dataset keys are word-order-independent token bags (for example `1948 d dollar franklin half`), so any coverage check must match by token, not by phrase. Modern clad and circulation types (Lincoln Memorial and Shield, Jefferson, Kennedy clad, Roosevelt clad, Washington clad, State, ATB and Women quarters, SBA, Sacagawea, Presidential) are out of scope: mostly face value.
+**Problem:** Many official US types have no dataset, and several tracked types have large year gaps. Dataset keys are word-order-independent token bags (for example `1948 d dollar franklin half`), so any coverage check must match by token, not by phrase. Modern clad and circulation types (Lincoln Memorial and Shield, Jefferson, Kennedy clad, Roosevelt clad, Washington clad, State, ATB and Women quarters, SBA, Sacagawea, Presidential) are out of scope: mostly face value. (Update 2026-12-13, #335H: pre-1965 Jefferson nickels and individual 1936-42 and 1950-64 proof coins were added to the seed.)
 
 **Verified coverage (nothing to collect, do not redo):**
 - **Mint sets:** 74 `YYYY american mint set` keys cover 1947-2025 except 1965-67 (three `mint set sms special` keys cover the Special Mint Sets) and 1982-83 (no Mint Sets were issued; Souvenir Sets instead, see below). Uncirculated variants exist for 1990, 2018 and 2021. Median 94 comps, all 74 viable (10 or more comps).
