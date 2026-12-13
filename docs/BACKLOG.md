@@ -12,7 +12,7 @@ Items marked DONE are kept for historical reference.
 **Origin:** Production report 2026-12-12: pricing "1950-P Washington Quarter Proof" returned an asking-prices-only FMV (32 active eBay listings, almost all slabbed NGC/PCGS proofs, 0 sold comps, confidence 46). Checked against production with `GET /api/terapeak/lookup?q=...`: the query resolved to the `1950-D Washington quarter` dataset (9 comps), and `1955 Franklin Half Dollar Proof` resolved to `1955-D Franklin half dollar` (2 comps); `1960 Lincoln Cent Proof` and `1950 Jefferson Nickel` found no dataset.
 
 **Problem:**
-1. **Individual proof coins were never targeted.** #334H seeds proof sets (`proof-sets-1950-64`, `proof-sets-1936-42`) but no individual proof coin, and the tracked datasets hold only a few proofs by accident (a plain year search returns the newest 50 sales, mostly uncirculated). Proofs need their own search terms; the exporter already appends `-NGC -PCGS -graded -slab -certified` to proof terms without a grade suffix, so these collect raw proofs only.
+1. **Individual proof coins were never targeted.** #334H seeds proof sets (`proof-sets-1950-64`, `proof-sets-1936-42`) but no individual proof coin. These new terms target ungraded proofs, but initial fetch uses the seed term as written, without the slab exclusions applied to existing CSV terms. Verify that imported rows are individual ungraded proofs before treating them as such.
 2. **Jefferson nickels were excluded as "modern clad".** The #334H scope list and `usTypeSeed.test.js` banned Jefferson, Roosevelt and Kennedy terms. Pre-1965 Jefferson nickels (1938-41, 1946-64) are not clad; only the silver war nickels (1942-45) have datasets.
 3. **H has two archived WSL checkouts, not a confirmed stale active operator.** On H, `~/.env.surface` sets `TERAPEAK_US_SEED_PHASE=3`. Both legacy WSL checkouts are marked `ARCHIVED-DO-NOT-USE.txt` and retained in place for their local data. Their metadata is historical, not production evidence. The VS Code task launches from the open workspace; verify that workspace against GitHub's current `main` before running collection.
 
@@ -27,7 +27,7 @@ Ranks are shared with groups of similar expected volume; Phase 0 probes replace 
 **Not done:**
 - Expand modern individual proof coverage beyond the pilot to all verified issues, including Roosevelt dimes, Jefferson nickels and Lincoln cents. Keep full sets and circulation strikes out of these proof terms; distinguish silver and clad where both were issued.
 - Run the new terms on H from a current, non-archived checkout after the seed changes land on `main`, then check `node scripts/us-type-seed-status.js` and `GET /api/terapeak/lookup`.
-- Graded proof terms (for example `1950 Washington Quarter PR65`) are not seeded; raw proofs only.
+- Dedicated graded proof terms (for example `1950 Washington Quarter PR65`) are not seeded.
 - `lookupComps` returned a different series or mint for several queries in production: `1938 Jefferson Nickel` -> `1938-D Buffalo Nickel`, `1950 Washington Quarter Proof` -> `1950-D Washington quarter`, `1955 Franklin Half Dollar Proof` -> `1955-D Franklin half dollar`. A local check confirmed the pricing filter rejects an explicitly named Buffalo nickel for a Jefferson query and an explicitly Denver-marked quarter for a Philadelphia query. The public lookup itself is unchanged, and this check does not establish what happens when the listing omits the mint.
 
 **Acceptance criteria:**

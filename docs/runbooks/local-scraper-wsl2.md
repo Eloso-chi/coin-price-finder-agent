@@ -393,11 +393,14 @@ with `--focus`, `--coin-type`, `--filter`, `--priority-include` or
   `--us-seed-max-per-pass N`) of the non-P0.1 slots each pass so a large phase
   cannot crowd out P0 refreshes; slots P0-P2 cannot fill go to more seed items
   before any fallback tier. Check results with `node scripts/us-type-seed-status.js`
-  (pending, no-data, thin, viable, csv-only and median comps per group). For the
-  modern proof pilot (#335H), verify individual sold rows by design and
-  composition, not just the group count, before expanding. Then
+  (pending, no-data, thin, viable, csv-only and median comps per group), then
   raise the phase in the env file (`TERAPEAK_US_SEED_PHASE=1`) and restart the
-  operator. A seeded term that returns no data is searched twice before it goes
+  operator when ready for the next phase. All four modern proof pilot terms
+  (#335H) are already in phase 0; raising the phase does not expand the pilot.
+  Before adding more modern proof terms, verify the imported rows are individual
+  ungraded proofs of the right design and composition, and confirm that pricing
+  uses the matching sold comps without mixing issues.
+  A seeded term that returns no data is searched twice before it goes
   dormant (dormancy needs two no-data reports), and dormancy expires after 60
   days, so a term that never has data is retried about every 60 days. A term with
   a CSV on disk but no app entry (usually a failed upload) is skipped and named in
