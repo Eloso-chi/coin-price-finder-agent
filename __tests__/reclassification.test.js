@@ -202,6 +202,54 @@ describe('importComps reclassification', () => {
     expect(result.identityExcluded).toBe(1);
   });
 
+  test.each([
+    ['Celia Cruz Quarter', 'Silver', 'Clad', '99.9% Silver'],
+    ['Celia Cruz Quarter', 'Clad', 'Silver', 'Clad'],
+    ['Kennedy Half Dollar', 'Silver', 'Clad', 'Silver'],
+    ['Kennedy Half Dollar', 'Clad', 'Silver', 'Copper-Nickel'],
+  ])('requires listing evidence for the 2024-S %s %s proof import', (coin, expected, other, evidence) => {
+    const term = `2024-S ${coin} ${expected} Proof`;
+    const row = (itemId, suffix) => ({
+      itemId, title: `2024-S ${coin} Proof${suffix}`, totalUsd: 20, soldDate: '2026-01-01',
+    });
+    const result = terapeakService.importComps(term, [
+      row('matching', ` ${evidence}`),
+      row('unknown', ''),
+      row('wrong', ` ${other}`),
+      row('mixed', ' Silver and Clad'),
+      row('negated', ` Not ${expected}`),
+      row('plated', ' Silver-Plated'),
+    ]);
+
+    expect(result).toEqual(expect.objectContaining({ newComps: 1, identityExcluded: 5 }));
+    expect(terapeakService.lookupComps(term).comps.map(comp => comp.itemId)).toEqual(['matching']);
+  });
+
+  test.each([
+    ['1950-P Jefferson Nickel', '1950 Jefferson Nickel No Mint Mark', '1950-D Jefferson Nickel'],
+    ['1950-D Jefferson Nickel', '1950-D Jefferson Nickel', '1950 Philadelphia Jefferson Nickel'],
+    ['1942-P Jefferson Nickel Copper-Nickel', '1942 Jefferson Nickel Philadelphia Type I', '1942-D Jefferson Nickel Type 1'],
+    ['1942-D Jefferson Nickel Copper-Nickel', '1942-D Jefferson Nickel Copper-Nickel', '1942 Jefferson Nickel No Mint Mark Type 1'],
+  ])('keeps %s sold comps separate at import', (term, matching, wrongMint) => {
+    const year = term.slice(0, 4);
+    const rows = [
+      matching,
+      wrongMint,
+      `${year} Jefferson Nickel Copper-Nickel`,
+      `${year}-D Philadelphia Jefferson Nickel Copper-Nickel`,
+      `${matching} Proof`,
+      `${matching} Silver`,
+    ];
+    if (year === '1942') rows.push(`${term.slice(0, 6)} Jefferson Nickel`, `${matching} Type II`);
+
+    const result = terapeakService.importComps(term, rows.map((title, index) => ({
+      title, itemId: `nickel-${index}`, totalUsd: 20, soldDate: '2026-01-01',
+    })));
+
+    expect(result).toEqual(expect.objectContaining({ newComps: 1, identityExcluded: rows.length - 1 }));
+    expect(terapeakService.lookupComps(term).comps.map(comp => comp.title)).toEqual([matching]);
+  });
+
   test('excludes wrong-year comps instead of treating them as valid', () => {
     const comps = [
       { title: '2023 Mexico 1 oz Gold Libertad BU', totalUsd: 2500, soldDate: '2024-06-01', itemId: 'test-year-1' },

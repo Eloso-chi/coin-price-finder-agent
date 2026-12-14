@@ -8,6 +8,8 @@ Preview stored-row classification without mutating the store:
 node scripts/reclassify-comps.js
 ```
 
+The #335H live import guards count rows as `identityExcluded` if a modern proof pilot title lacks matching, unambiguous composition, or a targeted 1942/1950 Jefferson nickel title lacks matching mint evidence. The 1942 targets also need copper-nickel or Type 1 evidence. These guards do not change the offline reclassification command or remove previously stored rows.
+
 The dry run classifies rows as `valid`, `wrong_dataset`, `ambiguous`, or `unknown`. Only a pure weight mismatch may be rerouted; conflicting series, year, mint, metal, grade, finish, designation, or pool is excluded and recorded for rollback. The command writes ignored artifacts under `.local/reclassification/`:
 
 Fractional canonical keys are normalized before classification even when token sorting separates `oz` from `twentieth`, `tenth`, `quarter`, or `half`. Review reroute totals for those weights in the manifest; no manual key rewrite is required.

@@ -266,7 +266,9 @@ Seed search terms (#334H) for US coin types and Mint sets that have no Terapeak 
 
 Ranks 22-29 are the bar maker groups from #333H (`bar-*`): Scottsdale and Sunshine, vintage silver refiners, Valcambi and Credit Suisse gold, PAMP and Geiger size gaps, Perth and Heraeus gold, silver mint and refiner brands, other gold refiners, and silver private-label dealers.
 
-The #335H groups cover pre-1965 Jefferson nickel year gaps and individual proof coins, distinct from full proof sets. The modern proof pilot uses separate silver and clad search terms for each sampled issue. Separate keys do not by themselves verify the composition or design of imported listings.
+The #335H groups cover pre-1965 Jefferson nickel year gaps and individual proof coins, distinct from full proof sets. The modern proof pilot uses separate silver and clad search terms for each sampled issue. Import into these four keys requires matching, unambiguous composition evidence in the sold listing title (`silver`, `clad`, or `copper-nickel`); the search term is not row evidence. Title evidence is seller-provided and does not by itself verify the design or that the row is for an individual ungraded proof.
+
+The 1942 and 1950 Philadelphia and Denver Jefferson nickel targets require explicit, matching mint evidence in the title. An explicit no-mint-mark claim counts as Philadelphia for these issues, but an omitted mint does not. The 1942 business-strike targets also require copper-nickel or Type 1 evidence; the two 1942 proof types are not seeded.
 
 Freshness report records for seeded terms carry `usSeed: { group, rank, phase }`, and the report summary carries `usSeed: { phase, added, retried, alreadyTracked, csvOnDisk, csvOnDiskTerms, duplicates, groups }`. `added` are new in-memory entries, `retried` are meta entries with no comps yet (for example after a first no-data report) that keep their seed tag and search text, `alreadyTracked` are terms already holding comps, and `csvOnDisk` are terms with a CSV but no app entry (usually a failed upload). Once the first upload or no-data report for a term reaches the app, the real meta entry replaces the in-memory seed.
 

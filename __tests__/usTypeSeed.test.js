@@ -298,10 +298,20 @@ describe('committed seed file (data/research/us-type-seed.json)', () => {
       expect(kennedy).toEqual(['1964 Kennedy Half Dollar Proof']);
     });
 
-    test('Jefferson business strikes skip 1942-45, which the silver war nickel datasets already cover', () => {
+    test('1942 Jefferson targets cover only copper-nickel business strikes; mixed proofs are deferred', () => {
       const strikes = terms.filter((t) => t.group === 'jefferson-nickel-1938-64');
-      expect(strikes).toHaveLength(23);
-      expect(strikes.filter((t) => yearOf(t) >= 1942 && yearOf(t) <= 1945).map((t) => t.term)).toEqual([]);
+      expect(strikes.filter((t) => yearOf(t) >= 1942 && yearOf(t) <= 1945).map((t) => t.term).sort()).toEqual([
+        '1942-D Jefferson Nickel Copper-Nickel', '1942-P Jefferson Nickel Copper-Nickel',
+      ]);
+      expect(terms.filter((t) => yearOf(t) === 1942 && /\bProof$/.test(t.term))).toEqual([]);
+    });
+
+    test('1950 Jefferson business strikes have separate phase-0 targets and no generic target', () => {
+      expect(terms.filter((t) => yearOf(t) === 1950 && t.group === 'jefferson-nickel-1938-64'))
+        .toEqual([
+          expect.objectContaining({ term: '1950-P Jefferson Nickel', phase: 0 }),
+          expect.objectContaining({ term: '1950-D Jefferson Nickel', phase: 0 }),
+        ]);
     });
 
     test('Roosevelt dime terms are 1950-64 proofs only', () => {

@@ -29,6 +29,39 @@ const CACHE_DIR = require('../utils/cachePath').CACHE_DIR;
 const cosmos = require('../utils/cosmosClient');
 const STORE_PATH = path.join(CACHE_DIR, 'terapeak_sold.json');
 const STORE_LOCK_PATH = `${STORE_PATH}.reclassify.lock`;
+const usSeedTerms = require('../../data/research/us-type-seed.json').terms;
+const modernProofPilotCompositions = new Map(
+  usSeedTerms
+    .filter(({ group }) => group === 'proof-singles-modern-pilot')
+    .map(({ term }) => [normalizeSearchKey(term), term.match(/\b(silver|clad) proof$/i)?.[1].toLowerCase()]),
+);
+const jeffersonMintTargets = new Map(
+  usSeedTerms
+    .filter(({ group, term }) => group === 'jefferson-nickel-1938-64' && /^(?:1942|1950)-[PD]\b/.test(term))
+    .map(({ term }) => [normalizeSearchKey(term), { year: term.slice(0, 4), mint: term[5] }]),
+);
+
+function listingProofComposition(title) {
+  if (/\b(?:no|not|non)[\s-]+(?:silver|clad)\b|\bsilver[\s-]+(?:plated|colored|coloured|tone|toned)\b/i.test(title)) {
+    return null;
+  }
+
+  const silver = /\bsilver\b/i.test(title);
+  const clad = /\b(?:clad|copper[\s-]*nickel)\b/i.test(title);
+  return silver === clad ? null : silver ? 'silver' : 'clad';
+}
+
+function matchesJeffersonMintTarget(title, { year, mint }) {
+  const philadelphia = /\b(?:philadelphia|no[\s-]+mint[\s-]*mark)\b/i.test(title)
+    || new RegExp(`\\b${year}[-\\s]+P\\b`, 'i').test(title);
+  const denver = /\bdenver\b/i.test(title) || new RegExp(`\\b${year}[-\\s]+D\\b`, 'i').test(title);
+  if (philadelphia === denver || (mint === 'P' ? !philadelphia : !denver)) return false;
+  if (/\b(?:proof|(?:PF|PR)[\s-]*\d{2}|war[\s-]*nickel|silver)\b/i.test(title)) return false;
+  return year !== '1942' || (
+    /\b(?:copper[\s-]*nickel|type[\s-]*(?:1|I))\b/i.test(title)
+    && !/\btype[\s-]*(?:2|II)\b/i.test(title)
+  );
+}
 
 // Git-tracked sidecar: lightweight aggregationMeta that survives codespace rebuilds.
 // Resolved at call time so tests can redirect writes to a tmpdir via process.env.META_PATH
@@ -929,6 +962,8 @@ function importComps(searchTerm, comps, meta = {}, context = {}) {
   }
   const store = loadStore();
   const normalizedKey = normalizeSearchKey(searchTerm);
+  const pilotComposition = modernProofPilotCompositions.get(normalizedKey);
+  const jeffersonMintTarget = jeffersonMintTargets.get(normalizedKey);
   const importSource = context.source || 'unspecified';
   const isReclassifying = importSource === 'reroute';
 
@@ -940,6 +975,16 @@ function importComps(searchTerm, comps, meta = {}, context = {}) {
   let ambiguousExcluded = 0;
   let identityExcluded = 0;
   let weightUnplaceable = 0;
+  if (modernProofPilotCompositions.has(normalizedKey)) {
+    const evidencedComps = comps.filter(comp => listingProofComposition(comp.title) === pilotComposition);
+    identityExcluded = comps.length - evidencedComps.length;
+    comps = evidencedComps;
+  }
+  if (jeffersonMintTarget) {
+    const evidencedComps = comps.filter(comp => matchesJeffersonMintTarget(comp.title, jeffersonMintTarget));
+    identityExcluded += comps.length - evidencedComps.length;
+    comps = evidencedComps;
+  }
   if (!isReclassifying) {
     const expectedIdentity = resolveProductIdentity({
       text: normalizeWeightDatasetKey(searchTerm),
@@ -952,7 +997,7 @@ function importComps(searchTerm, comps, meta = {}, context = {}) {
         totalStored: store[normalizedKey]?.comps?.length || 0,
         reclassified: 0,
         ambiguousExcluded: comps.length,
-        identityExcluded: 0,
+        identityExcluded,
         weightUnplaceable: 0,
       };
     }

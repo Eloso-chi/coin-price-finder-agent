@@ -392,11 +392,20 @@ with `--focus`, `--coin-type`, `--filter`, `--priority-include` or
   guarantees seed items at most `TERAPEAK_US_SEED_MAX_PER_PASS` (default 5, or
   `--us-seed-max-per-pass N`) of the non-P0.1 slots each pass so a large phase
   cannot crowd out P0 refreshes; slots P0-P2 cannot fill go to more seed items
-  before any fallback tier. Check results with `node scripts/us-type-seed-status.js`
-  (pending, no-data, thin, viable, csv-only and median comps per group), then
-  raise the phase in the env file (`TERAPEAK_US_SEED_PHASE=1`) and restart the
-  operator when ready for the next phase. All four modern proof pilot terms
+  before any fallback tier. For #335H, wait until the server import guards
+  are deployed, then start H with `TERAPEAK_US_SEED_PHASE=0` from current,
+  non-archived `main`. Phase 3 is cumulative, not probe-only. After a
+  successful fresh metadata sync, run `node scripts/us-type-seed-status.js --phase 0`
+  and record usable sold comps per target; the report counts stored rows, not
+  verified comparables. Review thin, mixed, or unverified results before
+  enabling the next phase; do not promote a group based on a single passing
+  target (at least 10 matching sales). All four modern proof pilot terms
   (#335H) are already in phase 0; raising the phase does not expand the pilot.
+  Import rejects pilot rows that lack matching, unambiguous silver or clad
+  evidence in the listing title. A search term alone does not establish
+  composition; copper-nickel in the title is treated as clad for this pilot.
+  The mint-specific 1942 and 1950 Jefferson nickel keys also require matching
+  mint evidence; the 1942 keys require copper-nickel or Type 1 evidence.
   Before adding more modern proof terms, verify the imported rows are individual
   ungraded proofs of the right design and composition, and confirm that pricing
   uses the matching sold comps without mixing issues.
