@@ -378,8 +378,18 @@ if [[ "$DO_LOGIN" == true ]]; then
   fi
   export DISPLAY=":${TERAPEAK_VNC_DISPLAY:-1}"
   bash scripts/terapeak-display.sh start
-  read -r -p "[operator] Open the printed noVNC URL and confirm the page is ready, then press Enter to continue: " _
+  while true; do
+    if ! read -r -p "[operator] Open the printed noVNC URL. Connect and verify the remote desktop responds, then type READY and press Enter: " display_confirmation; then
+      echo "[operator:FAIL] noVNC handoff was not confirmed; eBay login was not started." >&2
+      exit 1
+    fi
+    if [[ "$display_confirmation" == READY ]]; then
+      break
+    fi
+    echo "[operator:WAITING] noVNC handoff is not confirmed; eBay login has not started."
+  done
   bash scripts/terapeak-display.sh check
+  echo "[operator:PASS] Remote desktop confirmation received and display services rechecked."
   "$PYTHON_BIN" scripts/terapeak-export.py --login
   if [[ "$CURRENT_RISK_STATE" == "Cooldown" ]]; then
     if ! "$PYTHON_BIN" scripts/cookie-health-check.py --probe; then

@@ -91,7 +91,8 @@ cd "$(git rev-parse --show-toplevel)" && DISPLAY=":${TERAPEAK_VNC_DISPLAY:-1}" p
 # confirmed Research UI, allowing permitted manual login challenges to clear.
 # Recognized manual verification (including /splashui/captcha) stays open.
 # Login-only HTTP 403 requires completed, trusted eBay challenge evidence;
-# explicit denials, unknown/unreadable responses and HTTP 429 still stop.
+# explicit denials, identifiable hard warnings, and HTTP 429 stop in Cooldown.
+# Unknown/unreadable HTTP 403s stop without changing risk state.
 # No cookies are saved on timeout/unconfirmed access; no compulsory second login.
 # A hard bot-warning stops with exit 2; do not retry or bypass it.
 ```

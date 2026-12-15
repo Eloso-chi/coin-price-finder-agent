@@ -80,22 +80,25 @@ When the user says to follow the runbook, quote the runbook step number before e
   H in an existing supported interactive WSL terminal: run the H launcher.
   It completes preflight and Cooldown gates before
   starting/checking the display, prints the noVNC URL, and pauses. Open that
-  exact URL in the coordinating assistant's browser and confirm the page is
-  ready before allowing the launcher to continue. W: for a requested
+  exact URL in ordinary Chrome and verify the authenticated remote desktop
+  is visible and responds to input, not just that the noVNC page loaded.
+  W: for a requested
   missing/expired-cookie login, run `bash scripts/terapeak-display.sh start`,
   then open and confirm the printed URL before running
   `DISPLAY=":${TERAPEAK_VNC_DISPLAY:-1}" python3
   scripts/terapeak-export.py --login` with the repo environment loaded.
 5. This agent has no browser tool. If the coordinating assistant cannot open
-  and confirm the noVNC page, stop and report the URL; do not ask the user to
-  sign in or solve a challenge. Once the coordinator confirms noVNC is open,
-  allow the launcher/login command to continue and wait for the user to
-  complete sign-in and the research-access check. The user presses Enter in
-  the visible terminal at the display gate, and again after eBay sign-in;
-  chat forms do not advance these prompts. Leave Chromium open: the guarded
+  and verify the remote desktop, report `WAITING` at the display handoff and
+  give the printed URL; do not tell the user to advance the terminal gate,
+  sign in, or solve a challenge. Only after verifying desktop responsiveness,
+  instruct the H user to type `READY` and press Enter in the visible terminal.
+  After eBay sign-in the user presses Enter separately; chat forms do not
+  advance these prompts. Leave Chromium open: the guarded
   helper waits up to 600s for confirmed Research UI, handles permitted manual
   challenges without refresh/retry, and closes the browser itself. Hard
-  warnings persist Cooldown and exit 2. Do not retry challenged
+  denials and other confirmed hard signals persist Cooldown and exit 2.
+  Inconclusive login HTTP 403s stop with exit 2 and a redacted reason without
+  writing Cooldown. Do not retry challenged
   sessions or bypass risk-state Cooldown.
 6. Confirm login completed or report why the gate stopped before collection.
 7. Report startup state:

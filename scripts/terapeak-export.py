@@ -1078,15 +1078,17 @@ def manual_login_page_state(url, body):
         return "unconfirmed"
     path = location.path.lower()
     body = body.lower()
-    if any(marker in path for marker in ("distil", "block")) or any(
+    if any(
         marker in body for marker in (
             "access denied", "access has been denied", "request denied",
             "request blocked", "request has been blocked", "you have been blocked",
             "you've been blocked", "temporarily blocked",
-            "temporarily restricted", "too many requests", "try again later",
+            "temporarily restricted", "too many requests",
             "account locked", "account suspended",
         )
     ):
+        return "explicit_denial"
+    if any(marker in path for marker in ("distil", "block")):
         return "hard_challenge"
     challenge_path = path.rstrip("/") in ("/captcha", "/splashui/captcha")
     manual_prompt = any(marker in body for marker in (
@@ -1094,14 +1096,17 @@ def manual_login_page_state(url, body):
         "verify yourself", "press and hold", "press & hold",
         "complete the captcha", "enter the captcha",
     ))
-    if manual_prompt or (
+    manual_verification = manual_prompt or (
         challenge_path and any(marker in body for marker in ("captcha", "human"))
-    ):
-        return "solvable_challenge"
-    if "/splashui/" in path or any(
-        marker in body for marker in ("unusual activity", "security measure")
-    ):
+    )
+    if "unusual activity" in body and not manual_verification:
         return "hard_challenge"
+    if "try again later" in body:
+        return "generic_warning"
+    if manual_verification:
+        return "solvable_challenge"
+    if "/splashui/" in path or "security measure" in body:
+        return "generic_warning"
     if "signin" in location.hostname or "signin" in path:
         return "signin"
     return "pending"
@@ -1137,6 +1142,8 @@ def manual_research_access_state(page):
     """Distinguish a visible login challenge from confirmed Research access."""
     body = page.inner_text("body", timeout=1000)[:12000]
     state = manual_login_page_state(page.url, body)
+    if state in ("explicit_denial", "generic_warning"):
+        return "hard_challenge"
     if state != "pending":
         return state
     path = urlsplit(page.url).path.lower()
@@ -1241,7 +1248,8 @@ def do_login():
         context.add_init_script("""
             Object.defineProperty(navigator, 'webdriver', { get: () => false });
         """)
-        http_blocks = set()
+        http_denials = set()
+        inconclusive_forbidden = set()
         pending_forbidden = {}
         completed_forbidden = set()
         navigation_revision = 0
@@ -1254,7 +1262,7 @@ def do_login():
             ):
                 navigation_revision += 1
                 if response.status == 429:
-                    http_blocks.add(429)
+                    http_denials.add(429)
                 elif response.status == 403:
                     pending_forbidden[id(response.request)] = response
 
@@ -1269,31 +1277,35 @@ def do_login():
 
         def has_http_block():
             # Body reads can yield to Playwright; keep unresolved evidence until classified.
-            for request_id, response in list(pending_forbidden.items()):
-                if request_id not in completed_forbidden:
-                    continue
+            while completed_forbidden:
+                response = pending_forbidden.pop(completed_forbidden.pop())
                 try:
                     text = ManualLoginResponseText()
                     text.feed(response.text())
-                except PlaywrightError:
-                    http_blocks.add(403)
-                    print("[risk:FAIL] Could not classify the completed login HTTP 403 response.")
+                except (PlaywrightError, UnicodeDecodeError):
+                    inconclusive_forbidden.add("unreadable_response")
                 else:
                     state = manual_login_page_state(response.url, " ".join(text.fragments))
                     if state == "solvable_challenge":
                         print("Manual login verification is required; leave the browser open and complete it yourself.")
+                    elif state in ("explicit_denial", "hard_challenge"):
+                        http_denials.add(403)
+                    elif state == "unconfirmed":
+                        inconclusive_forbidden.add("untrusted_response_origin")
                     else:
-                        http_blocks.add(403)
-                del pending_forbidden[request_id]
-                completed_forbidden.remove(request_id)
-            return bool(http_blocks or pending_forbidden)
+                        inconclusive_forbidden.add("unrecognized_response")
+            return bool(http_denials or inconclusive_forbidden or pending_forbidden)
 
         def stop_on_http_block():
-            if has_http_block():
-                statuses = sorted(http_blocks | ({403} if pending_forbidden else set()))
+            if not has_http_block():
+                return
+            if http_denials:
                 persist_hard_challenge_cooldown()
-                print(f"[risk:FAIL] Main-document HTTP {statuses} denial or unconfirmed response during login; Cooldown persisted. Stop.")
-                raise SystemExit(2)
+                print(f"[risk:FAIL] Main-document HTTP {sorted(http_denials)} access denial, hard warning, or rate limit during login; Cooldown persisted. Stop.")
+            else:
+                reasons = sorted(inconclusive_forbidden | ({"response_not_completed"} if pending_forbidden else set()))
+                print(f"[risk:FAIL] Main-document HTTP 403 inconclusive during login ({', '.join(reasons)}); Cooldown unchanged. Stop for manual review.")
+            raise SystemExit(2)
 
         def confirm_cookie_write():
             stop_on_http_block()
@@ -1315,7 +1327,9 @@ def do_login():
                 EBAY_LOGIN_URL, wait_until="domcontentloaded", timeout=30000,
             )
             stop_on_http_block()
-            if manual_research_access_state(page) == "hard_challenge":
+            initial_state = manual_research_access_state(page)
+            stop_on_http_block()
+            if initial_state == "hard_challenge":
                 persist_hard_challenge_cooldown()
                 print("[risk:FAIL] Explicit login denial or unrecognized security page; Cooldown persisted. Stop.")
                 raise SystemExit(2)
@@ -1352,6 +1366,10 @@ def do_login():
         except PlaywrightTimeout:
             stop_on_http_block()
             print("ERROR: Login browser timed out; cookies were not saved. Stop and inspect the display.")
+            return False
+        except PlaywrightError:
+            stop_on_http_block()
+            print("ERROR: Login browser failed; cookies were not saved. Stop and inspect the display.")
             return False
         finally:
             browser.close()

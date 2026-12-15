@@ -444,7 +444,7 @@ ${twoPassPacing ? TWO_PASS_PACING_SETUP : ''}
 cd "$T"
 set +e
 ${twoPassPacing
-    ? `printf '\\n\\n' | PATH="$T/bin:$PATH" timeout 60 script -q -e -c "bash scripts/${operatorScript} --loop --env-file $T/env" /dev/null > "$T/operator.out" 2>&1`
+    ? `printf 'READY\\n\\n' | PATH="$T/bin:$PATH" timeout 60 script -q -e -c "bash scripts/${operatorScript} --loop --env-file $T/env" /dev/null > "$T/operator.out" 2>&1`
     : `PATH="$T/bin:$PATH" timeout 60 bash scripts/${operatorScript} ${args.map(arg => `'${arg}'`).join(' ')} --env-file "$T/env" > "$T/operator.out" 2>&1`}
 STATUS=$?
 emit() { printf '\n%s\n' "${MARKER}$1"; shift; "$@" 2>/dev/null || true; }

@@ -984,15 +984,20 @@ fails. Codespace port forwarding does not itself start either service.
 Windows H orchestration uses `.vscode/tasks.json` process tasks with an explicit
 Ubuntu-24.04 distro and a dedicated visible terminal; a harmless terminal-check
 task verifies keyboard input. Chrome hosts noVNC, not the operator control
-process. The user advances the display and sign-in Enter gates. Guarded login
+process. The user confirms the responsive desktop with `READY` at the display
+gate and presses Enter separately at the sign-in gate. Guarded login
 opens Research at most once when needed, then allows up to 600 seconds for
 permitted manual challenge resolution and verifies both the eBay Research URL
 and visible Research UI before saving cookies. Recognized manual verification,
 including `/splashui/captcha`, is distinct from an access denial. During login
 only, completed main-document HTTP 403 bodies may establish a human-verification
 page on an allowed HTTPS eBay host; status evidence is retained until classified
-outside response callbacks. Explicit denials, HTTP 429, unknown security pages,
-and denied/incomplete/unreadable HTTP 403 responses persist Cooldown and exit 2.
+outside response callbacks and checked before acting on DOM verdicts or
+reporting browser errors. Explicit denials, HTTP 429, and hard security-page
+warnings (including identifiable hard warnings in completed, trusted HTTP 403s)
+persist Cooldown and exit 2. Inconclusive HTTP 403 responses, including unreadable
+bodies or generic retry/security wording alone, exit 2 with a redacted reason
+and no risk-state write or retry.
 Cookie writing rechecks Research access after retrieval and waits/resnapshots
 within the original deadline if verification intervenes. Timeout/unconfirmed
 access leaves cookies unchanged. Collection hard stops and existing Cooldown

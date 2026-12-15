@@ -159,8 +159,9 @@ mkdir -p ~/.vnc && chmod 700 ~/.vnc && vncpasswd && chmod 600 ~/.vnc/passwd
 ```
 
 The canonical operator starts/checks the display and pauses after printing its
-noVNC URL. Open that URL and confirm the page is ready before pressing Enter;
-the operator will not start Playwright login until then. VNC and noVNC bind to
+noVNC URL. Open that URL, connect, and verify that the remote desktop responds.
+Type `READY` and press Enter in the operator terminal; a bare Enter does not
+start login. VNC and noVNC bind to
 WSL loopback, and no VNC port is forwarded publicly.
 
 For a manual first sign-in, start the display and open the printed URL before
@@ -185,9 +186,13 @@ During interactive login only, a completed HTTP 403 response is allowed when
 its text identifies human verification on an allowed HTTPS eBay host; an
 ordinary sign-in URL is not sufficient. You may operate that page manually;
 the helper does not solve, refresh, or retry it. Explicit access denials,
-HTTP 429, unrecognized security pages, and denied/incomplete/unreadable HTTP
-403 responses still persist Cooldown and stop with exit 2. A denied response
-remains a stop even if a later page looks ready.
+HTTP 429, and hard security-page warnings (including identifiable hard
+warnings in completed, trusted HTTP 403s) still persist Cooldown and stop
+with exit 2. An inconclusive HTTP 403, including generic retry or security
+wording alone, stops with exit 2, logs a redacted reason, and leaves Cooldown
+unchanged. Inspect the failed
+handoff before attempting another login; there is no automatic retry.
+Either outcome remains a stop even if a later page looks ready.
 Unconfirmed access times out without saving cookies. If verification returns
 during cookie retrieval, it must clear within the same 600-second deadline
 and cookies are retrieved again before writing.
@@ -235,9 +240,12 @@ Use the checked-in `.vscode/tasks.json` tasks on Windows with `Ubuntu-24.04`:
    It runs the canonical launcher with `--loop` from the open checkout in one
    dedicated, revealed terminal. Do not start a second copy.
 3. Open its exact printed noVNC URL in ordinary Chrome. Enter the VNC password
-   privately and confirm the remote display responds, not just that the web
-   page loads. The first terminal Enter opens eBay inside noVNC; after signing
-   in, the second terminal Enter begins the bounded Research verification.
+   privately. Before telling the user to continue, verify the authenticated
+   remote desktop is visible and responds to input; a loaded Chrome tab,
+   noVNC controls, or ready listeners do not count. If the coordinator cannot
+   verify it, report `WAITING` at the display handoff. Once verified, the user
+   types `READY` and presses Enter in the terminal to open eBay inside noVNC.
+   After signing in, a separate Enter begins bounded Research verification.
    Neither chat confirmation nor a tool's task-launch result sends Enter.
 
 The coordinating assistant uses the VS Code task API, not a noninteractive
