@@ -262,9 +262,13 @@ Seed search terms (#334H) for US coin types and Mint sets that have no Terapeak 
 | `terms[].term` | string | Public | eBay search term, printable ASCII, 200 characters or fewer, never containing the word "generic" |
 | `terms[].group` | string | Public | Design group; one rank per group |
 | `terms[].rank` | integer | Public | Volume rank from the backlog table (1 = most likely to have deep eBay volume) |
-| `terms[].phase` | integer 0-3 | Public | 0 = probe set (every group except gold; 56 terms with the bar groups), 1-3 = later phases; a term is queued when its phase is at most `TERAPEAK_US_SEED_PHASE` (seeding is off when it is unset) |
+| `terms[].phase` | integer 0-3 | Public | 0 = probe set (every group except the deferred gold group), 1-3 = later phases; a term is queued when its phase is at most `TERAPEAK_US_SEED_PHASE` (seeding is off when it is unset) |
 
 Ranks 22-29 are the bar maker groups from #333H (`bar-*`): Scottsdale and Sunshine, vintage silver refiners, Valcambi and Credit Suisse gold, PAMP and Geiger size gaps, Perth and Heraeus gold, silver mint and refiner brands, other gold refiners, and silver private-label dealers.
+
+The #335H groups cover pre-1965 Jefferson nickel year gaps and individual proof coins, distinct from full proof sets. The modern proof pilot uses separate silver and clad search terms for each sampled issue. Import into these four keys requires an affirmative `silver`, `clad`, or `copper-nickel` phrase tied to the named proof in the sold listing title. A standalone mention, comparison, or reference to a set does not qualify. Title evidence is seller-provided and does not by itself verify the design or ungraded status.
+
+The 1942 and 1950 Philadelphia and Denver Jefferson nickel targets require explicit, matching mint evidence in the title. An explicit no-mint-mark claim counts as Philadelphia for these issues, but an omitted mint does not. The 1942 business-strike targets also require copper-nickel or Type 1 evidence; the two 1942 proof types are not seeded.
 
 Freshness report records for seeded terms carry `usSeed: { group, rank, phase }`, and the report summary carries `usSeed: { phase, added, retried, alreadyTracked, csvOnDisk, csvOnDiskTerms, duplicates, groups }`. `added` are new in-memory entries, `retried` are meta entries with no comps yet (for example after a first no-data report) that keep their seed tag and search text, `alreadyTracked` are terms already holding comps, and `csvOnDisk` are terms with a CSV but no app entry (usually a failed upload). Once the first upload or no-data report for a term reaches the app, the real meta entry replaces the in-memory seed.
 

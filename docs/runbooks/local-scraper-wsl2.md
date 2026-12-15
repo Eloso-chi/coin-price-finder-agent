@@ -385,17 +385,31 @@ with `--focus`, `--coin-type`, `--filter`, `--priority-include` or
   use the default, so set the variable in the env file to change it.
 - US type seed (#334H): `data/research/us-type-seed.json` lists search terms for
   US types and Mint sets with no dataset. Seeding is off until a machine opts in
-  with `TERAPEAK_US_SEED_PHASE` (0 = the 56-term probe set, up to 3; `off` or
+  with `TERAPEAK_US_SEED_PHASE` (0 = the probe set, up to 3; `off` or
   unset disables), so W and H never probe the same terms at once. The freshness
   report adds the terms whose phase is at most that value as missing datasets,
   which queue as P2 `initial-fetch` ahead of the P3 fallback tiers. The exporter
   guarantees seed items at most `TERAPEAK_US_SEED_MAX_PER_PASS` (default 5, or
   `--us-seed-max-per-pass N`) of the non-P0.1 slots each pass so a large phase
   cannot crowd out P0 refreshes; slots P0-P2 cannot fill go to more seed items
-  before any fallback tier. Check results with `node scripts/us-type-seed-status.js`
-  (pending, no-data, thin, viable, csv-only and median comps per group), then
-  raise the phase in the env file (`TERAPEAK_US_SEED_PHASE=1`) and restart the
-  operator. A seeded term that returns no data is searched twice before it goes
+  before any fallback tier. For #335H, wait until the server import guards
+  are deployed, then start H with `TERAPEAK_US_SEED_PHASE=0` from current,
+  non-archived `main`. Phase 3 is cumulative, not probe-only. After a
+  successful fresh metadata sync, run `node scripts/us-type-seed-status.js --phase 0`
+  and record usable sold comps per target; the report counts stored rows, not
+  verified comparables. Review thin, mixed, or unverified results before
+  enabling the next phase; do not promote a group based on a single passing
+  target (at least 10 matching sales). All four modern proof pilot terms
+  (#335H) are already in phase 0; raising the phase does not expand the pilot.
+  Import rejects pilot rows that lack matching, unambiguous silver or clad
+  evidence in the listing title. A search term alone does not establish
+  composition; copper-nickel in the title is treated as clad for this pilot.
+  The mint-specific 1942 and 1950 Jefferson nickel keys also require matching
+  mint evidence; the 1942 keys require copper-nickel or Type 1 evidence.
+  Before adding more modern proof terms, verify the imported rows are individual
+  ungraded proofs of the right design and composition, and confirm that pricing
+  uses the matching sold comps without mixing issues.
+  A seeded term that returns no data is searched twice before it goes
   dormant (dormancy needs two no-data reports), and dormancy expires after 60
   days, so a term that never has data is retried about every 60 days. A term with
   a CSV on disk but no app entry (usually a failed upload) is skipped and named in
