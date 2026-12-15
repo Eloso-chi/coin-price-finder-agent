@@ -266,7 +266,7 @@ Seed search terms (#334H) for US coin types and Mint sets that have no Terapeak 
 
 Ranks 22-29 are the bar maker groups from #333H (`bar-*`): Scottsdale and Sunshine, vintage silver refiners, Valcambi and Credit Suisse gold, PAMP and Geiger size gaps, Perth and Heraeus gold, silver mint and refiner brands, other gold refiners, and silver private-label dealers.
 
-The #335H groups cover pre-1965 Jefferson nickel year gaps and individual proof coins, distinct from full proof sets. The modern proof pilot uses separate silver and clad search terms for each sampled issue. Import into these four keys requires matching, unambiguous composition evidence in the sold listing title (`silver`, `clad`, or `copper-nickel`); the search term is not row evidence. Title evidence is seller-provided and does not by itself verify the design or that the row is for an individual ungraded proof.
+The #335H groups cover pre-1965 Jefferson nickel year gaps and individual proof coins, distinct from full proof sets. The modern proof pilot uses separate silver and clad search terms for each sampled issue. Import into these four keys requires an affirmative `silver`, `clad`, or `copper-nickel` phrase tied to the named proof in the sold listing title. A standalone mention, comparison, or reference to a set does not qualify. Title evidence is seller-provided and does not by itself verify the design or ungraded status.
 
 The 1942 and 1950 Philadelphia and Denver Jefferson nickel targets require explicit, matching mint evidence in the title. An explicit no-mint-mark claim counts as Philadelphia for these issues, but an omitted mint does not. The 1942 business-strike targets also require copper-nickel or Type 1 evidence; the two 1942 proof types are not seeded.
 

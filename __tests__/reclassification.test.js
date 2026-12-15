@@ -219,10 +219,15 @@ describe('importComps reclassification', () => {
       row('mixed', ' Silver and Clad'),
       row('negated', ` Not ${expected}`),
       row('plated', ' Silver-Plated'),
+      row('comparison', ` ${expected} for Comparison`),
+      row('unrelated', ` in Collector Album, Bonus ${expected} Token`),
+      row('holder', ` ${expected} Holder`),
+      row('set', ` ${expected} Proof Set`),
+      { ...row('matching-prefix', ''), title: `2024-S ${evidence} Proof ${coin}` },
     ]);
 
-    expect(result).toEqual(expect.objectContaining({ newComps: 1, identityExcluded: 5 }));
-    expect(terapeakService.lookupComps(term).comps.map(comp => comp.itemId)).toEqual(['matching']);
+    expect(result).toEqual(expect.objectContaining({ newComps: 2, identityExcluded: 9 }));
+    expect(terapeakService.lookupComps(term).comps.map(comp => comp.itemId)).toEqual(['matching', 'matching-prefix']);
   });
 
   test.each([
@@ -237,10 +242,20 @@ describe('importComps reclassification', () => {
       wrongMint,
       `${year} Jefferson Nickel Copper-Nickel`,
       `${year}-D Philadelphia Jefferson Nickel Copper-Nickel`,
+      `${year}-P/D Jefferson Nickel Type I`,
+      `${year}-D/P Jefferson Nickel Type I`,
       `${matching} Proof`,
       `${matching} Silver`,
     ];
-    if (year === '1942') rows.push(`${term.slice(0, 6)} Jefferson Nickel`, `${matching} Type II`);
+    if (year === '1942') {
+      const mint = term.slice(0, 6);
+      rows.push(
+        `${mint} Jefferson Nickel`,
+        `${matching} Type II`,
+        `${mint} Jefferson Nickel Type I/II`,
+        `${mint} Jefferson Nickel Not Type 1`,
+      );
+    }
 
     const result = terapeakService.importComps(term, rows.map((title, index) => ({
       title, itemId: `nickel-${index}`, totalUsd: 20, soldDate: '2026-01-01',

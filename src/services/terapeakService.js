@@ -33,7 +33,18 @@ const usSeedTerms = require('../../data/research/us-type-seed.json').terms;
 const modernProofPilotCompositions = new Map(
   usSeedTerms
     .filter(({ group }) => group === 'proof-singles-modern-pilot')
-    .map(({ term }) => [normalizeSearchKey(term), term.match(/\b(silver|clad) proof$/i)?.[1].toLowerCase()]),
+    .map(({ term }) => {
+      const [, issue, composition] = term.match(/^\d{4}-S ([A-Za-z ]+) (Silver|Clad) Proof$/);
+      const material = composition === 'Silver'
+        ? '(?:(?:99\\.9%|\\.999)\\s+)?silver'
+        : '(?:clad|copper[\\s-]*nickel)';
+      const issueFirst = `${issue}\\s+(?:proof\\s+${material}|${material}\\s+proof)`;
+      const materialFirst = `${material}\\s+(?:proof\\s+${issue}|${issue}\\s+proof)`;
+      return [
+        normalizeSearchKey(term),
+        new RegExp(`\\b(?:${issueFirst}|${materialFirst}|proof\\s+${material}\\s+${issue})\\b`, 'i'),
+      ];
+    }),
 );
 const jeffersonMintTargets = new Map(
   usSeedTerms
@@ -41,26 +52,27 @@ const jeffersonMintTargets = new Map(
     .map(({ term }) => [normalizeSearchKey(term), { year: term.slice(0, 4), mint: term[5] }]),
 );
 
-function listingProofComposition(title) {
-  if (/\b(?:no|not|non)[\s-]+(?:silver|clad)\b|\bsilver[\s-]+(?:plated|colored|coloured|tone|toned)\b/i.test(title)) {
-    return null;
-  }
-
+function hasPilotCompositionClaim(title, claim) {
+  const contextual = /\b(?:not|non|unlike|like|vs|versus|compar(?:e|ed|ison)|replica|reverse[\s-]+proof|sets?|lots?|pairs?|bundles?)\b/i;
+  const qualified = /\bno[\s-]+(?:silver|clad)\b|\b(?:silver|clad)[\s-]+(?:plated|colored|coloured|tone|toned|case|holder|box|label)\b/i;
+  if (contextual.test(title) || qualified.test(title)) return false;
   const silver = /\bsilver\b/i.test(title);
   const clad = /\b(?:clad|copper[\s-]*nickel)\b/i.test(title);
-  return silver === clad ? null : silver ? 'silver' : 'clad';
+  return silver !== clad && claim.test(title);
 }
 
 function matchesJeffersonMintTarget(title, { year, mint }) {
+  if (new RegExp(`\\b${year}[-\\s]+[PDS]\\s*(?:[/|,]|\\bor\\b)\\s*[PDS]\\b`, 'i').test(title)) return false;
   const philadelphia = /\b(?:philadelphia|no[\s-]+mint[\s-]*mark)\b/i.test(title)
     || new RegExp(`\\b${year}[-\\s]+P\\b`, 'i').test(title);
   const denver = /\bdenver\b/i.test(title) || new RegExp(`\\b${year}[-\\s]+D\\b`, 'i').test(title);
   if (philadelphia === denver || (mint === 'P' ? !philadelphia : !denver)) return false;
   if (/\b(?:proof|(?:PF|PR)[\s-]*\d{2}|war[\s-]*nickel|silver)\b/i.test(title)) return false;
-  return year !== '1942' || (
-    /\b(?:copper[\s-]*nickel|type[\s-]*(?:1|I))\b/i.test(title)
-    && !/\btype[\s-]*(?:2|II)\b/i.test(title)
-  );
+  if (year !== '1942') return true;
+  const copperNickel = /\b(?:copper[\s-]*nickel|type[\s-]*(?:1|I))\b/i;
+  const otherType = /\btype[\s-]*(?:2|II)\b|\btype[\s-]*(?:1|I)\s*(?:[/|,]|\bor\b)\s*(?:2|II)\b/i;
+  const negated = /\b(?:no|not|non)[\s-]+(?:type[\s-]*(?:1|I)|copper[\s-]*nickel)\b/i;
+  return copperNickel.test(title) && !otherType.test(title) && !negated.test(title);
 }
 
 // Git-tracked sidecar: lightweight aggregationMeta that survives codespace rebuilds.
@@ -962,7 +974,7 @@ function importComps(searchTerm, comps, meta = {}, context = {}) {
   }
   const store = loadStore();
   const normalizedKey = normalizeSearchKey(searchTerm);
-  const pilotComposition = modernProofPilotCompositions.get(normalizedKey);
+  const pilotCompositionClaim = modernProofPilotCompositions.get(normalizedKey);
   const jeffersonMintTarget = jeffersonMintTargets.get(normalizedKey);
   const importSource = context.source || 'unspecified';
   const isReclassifying = importSource === 'reroute';
@@ -975,8 +987,8 @@ function importComps(searchTerm, comps, meta = {}, context = {}) {
   let ambiguousExcluded = 0;
   let identityExcluded = 0;
   let weightUnplaceable = 0;
-  if (modernProofPilotCompositions.has(normalizedKey)) {
-    const evidencedComps = comps.filter(comp => listingProofComposition(comp.title) === pilotComposition);
+  if (pilotCompositionClaim) {
+    const evidencedComps = comps.filter(comp => hasPilotCompositionClaim(comp.title, pilotCompositionClaim));
     identityExcluded = comps.length - evidencedComps.length;
     comps = evidencedComps;
   }
