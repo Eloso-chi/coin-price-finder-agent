@@ -170,7 +170,7 @@ import types
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from _terapeak_risk import load_state, write_state
+from _terapeak_risk import cooldown_remaining_seconds, load_state, write_state
 
 source_path = Path(os.environ["PYTHONPATH"]) / "terapeak-export.py"
 source = ast.parse(source_path.read_text(encoding="utf-8"))
@@ -219,7 +219,11 @@ for scenario in (
     "signin_manual_429", "terminal_manual_403", "wait_manual_403",
     "cookie_manual_403", "signin_denial_403", "signin_unknown_403",
     "signin_incomplete_403", "signin_untrusted_403", "signin_unreadable_403",
+    "signin_decode_error_403",
+    "signin_inspection_403", "signin_body_dispatch_403",
+    "signin_browser_error", "signin_browser_error_403", "signin_browser_error_429",
     "signin_script_only_403", "signin_blocked_prompt_403", "signin_manual_timeout_403",
+    "signin_hard_warning_403", "signin_generic_retry_403", "signin_dom_retry",
     "cookie_homepage_timeout", "cookie_homepage_manual_return",
     "cookie_visibility_manual_403", "cookie_visibility_timeout_403",
     "cookie_navigation_return",
@@ -239,6 +243,14 @@ for scenario in (
     cookie_file = root / "cookies.json"
     cookie_file.write_text("original-cookie-jar", encoding="utf-8")
     risk_file = root / "risk.json"
+    if scenario == "signin_decode_error_403":
+        original_cookies = cookie_file.read_bytes()
+        original_risk = (
+            b'{"state": "Cooldown", "reason": "prior_warning", "run_id": "test", '
+            b'"changed_at": "2000-01-01T00:00:00Z"}'
+        )
+        risk_file.write_bytes(original_risk)
+        assert cooldown_remaining_seconds(load_state(str(risk_file)), 86400) == 0
     clock = {"now": 0}
     calls = {"goto": [], "close": 0, "input": 0, "cookies": 0}
     response_handlers = {"response": [], "requestfinished": [], "framenavigated": []}
@@ -257,6 +269,10 @@ for scenario in (
         def response_text():
             if scenario == "signin_unreadable_403":
                 raise BrowserError("test response body unavailable")
+            if scenario == "signin_decode_error_403":
+                raise UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "private=do-not-log")
+            if scenario == "signin_body_dispatch_403" and body is None:
+                emit_response(403, body="<body>Access denied</body>")
             return body_text
         request = types.SimpleNamespace(is_navigation_request=lambda: navigation)
         response = types.SimpleNamespace(
@@ -279,6 +295,8 @@ for scenario in (
             "subresource" not in scenario,
             "iframe" not in scenario,
         )
+        if scenario == "terminal_persistence_failure_403":
+            values += ("<body>Access denied</body>",)
         if scenario in ("terminal_manual_403", "wait_manual_403"):
             values += (
                 "<body>Security measure: are you a human?</body>",
@@ -323,10 +341,22 @@ for scenario in (
                     self.body = "Your request has been blocked. Please verify yourself."
                 elif scenario == "signin_unknown_403":
                     self.body = "Security measure"
+                elif scenario == "signin_inspection_403":
+                    self.body = "Security measure"
+                    return emit_response(200)
+                elif scenario.startswith("signin_browser_error"):
+                    return emit_response(200)
                 elif scenario == "signin_untrusted_403":
                     self.url = "https://www.ebay.com.invalid/splashui/captcha"
                 elif scenario == "signin_script_only_403":
-                    self.body = "<body>Service unavailable</body><script>please verify yourself</script>"
+                    self.body = "<body>Service unavailable.</body><script>please verify yourself</script>"
+                elif scenario == "signin_hard_warning_403":
+                    self.body = "Unusual activity detected. Try again later."
+                elif scenario == "signin_generic_retry_403":
+                    self.url = url
+                    self.body = "Try again later"
+                elif scenario == "signin_dom_retry":
+                    self.body = "Try again later. Are you a human?"
                 status = int(scenario.rsplit("_", 1)[1]) if scenario.endswith(("_403", "_429")) else 200
                 return emit_response(status, finished=scenario != "signin_incomplete_403")
             elif "signin." in url and scenario == "already_ready":
@@ -352,6 +382,12 @@ for scenario in (
                 403 if scenario == "wait_manual_403" and "signin." not in url else 200,
             )
         def inner_text(self, *_args, **_kwargs):
+            if scenario == "signin_inspection_403":
+                emit_response(403)
+            if scenario.startswith("signin_browser_error"):
+                if scenario != "signin_browser_error":
+                    emit_response(int(scenario.rsplit("_", 1)[1]), body="<body>Access denied</body>")
+                raise BrowserError("private=do-not-log")
             if scenario.startswith("cookie_inspection_") and calls["cookies"]:
                 emit_response(int(scenario.rsplit("_", 1)[1]), body="<body>Access denied</body>")
             if scenario.startswith("state_transient_") and calls["input"]:
@@ -451,6 +487,7 @@ for scenario in (
             page.visible = True
     def persist(path, state, reason, run_id):
         assert Path(path) == risk_file
+        assert scenario != "signin_decode_error_403", "decode failure must not write risk state"
         if scenario == "persistence_failure" or scenario.startswith("terminal_persistence_failure_"):
             raise OSError("test storage unavailable")
         return write_state(path, state, reason, run_id)
@@ -471,7 +508,30 @@ for scenario in (
             status = error.code
         except namespace["CooldownPersistenceError"]:
             status = "persistence_error"
-    assert "private=do-not-log" not in output.getvalue(), output.getvalue()
+    diagnostics = output.getvalue()
+    assert "private=do-not-log" not in diagnostics, diagnostics
+    expected_reason = {
+        "signin_unknown_403": "unrecognized_response",
+        "signin_inspection_403": "unrecognized_response",
+        "signin_incomplete_403": "response_not_completed",
+        "signin_untrusted_403": "untrusted_response_origin",
+        "signin_unreadable_403": "unreadable_response",
+        "signin_decode_error_403": "unreadable_response",
+        "signin_script_only_403": "unrecognized_response",
+        "signin_generic_retry_403": "unrecognized_response",
+    }.get(scenario)
+    if expected_reason:
+        assert f"inconclusive during login ({expected_reason}); Cooldown unchanged" in diagnostics, diagnostics
+    if scenario in (
+        "signin_denial_403", "signin_blocked_prompt_403", "signin_body_dispatch_403",
+        "signin_browser_error_403", "signin_hard_warning_403",
+    ):
+        assert "HTTP [403] access denial, hard warning, or rate limit during login; Cooldown persisted" in diagnostics, diagnostics
+    if scenario.startswith("signin_browser_error"):
+        assert calls["goto"] == [namespace["EBAY_LOGIN_URL"]]
+        if scenario == "signin_browser_error_429":
+            assert "HTTP [429] access denial, hard warning, or rate limit during login; Cooldown persisted" in diagnostics, diagnostics
+        assert ("ERROR: Login browser failed" in diagnostics) == (scenario == "signin_browser_error"), diagnostics
     saved = cookie_file.read_text(encoding="utf-8") != "original-cookie-jar"
     if saved:
         assert json.loads(cookie_file.read_text()) == [
@@ -480,7 +540,12 @@ for scenario in (
     if status == 2:
         assert calls["cookies"] == (1 if scenario.startswith(("cookie_handoff_", "cookie_inspection_")) else 0)
         assert cookie_file.read_text(encoding="utf-8") == "original-cookie-jar"
-        assert load_state(str(risk_file))["reason"] == "hard_challenge_signal"
+        if risk_file.exists() and scenario != "signin_decode_error_403":
+            assert load_state(str(risk_file))["reason"] == "hard_challenge_signal"
+    if scenario == "signin_decode_error_403":
+        assert risk_file.read_bytes() == original_risk
+        assert cookie_file.read_bytes() == original_cookies
+        assert calls["goto"] == [namespace["EBAY_LOGIN_URL"]]
     if scenario in manual_cases:
         assert calls["input"] == 1
         assert not risk_file.exists()
@@ -523,11 +588,20 @@ print(json.dumps(results))
         wait_manual_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
         cookie_manual_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
         signin_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_unknown_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_incomplete_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_untrusted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_unreadable_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_script_only_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_unknown_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_inspection_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_body_dispatch_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_browser_error: { status: false, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_browser_error_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_browser_error_429: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_incomplete_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_untrusted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_unreadable_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_decode_error_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_script_only_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_hard_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_generic_retry_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_dom_retry: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
         signin_blocked_prompt_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
         signin_manual_timeout_403: { status: false, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 600 },
         cookie_homepage_timeout: { status: false, saved: false, closed: 1, researchNavigations: 1, risk: null, elapsed: 600 },
@@ -538,11 +612,11 @@ print(json.dumps(results))
         ...Object.fromEntries([403, 429].flatMap(status => [
           ...['signin_transient', 'terminal', 'terminal_transient', 'state_transient', 'terminal_timeout', 'cookie_handoff', 'cookie_inspection'].map(stage => [
             `${stage}_${status}`,
-            { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+            { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: status === 429 || stage === 'cookie_inspection' ? 'Cooldown' : null, elapsed: 0 },
           ]),
           ...['wait', 'wait_transient'].map(stage => [
             `${stage}_${status}`,
-            { status: 2, saved: false, closed: 1, researchNavigations: 1, risk: 'Cooldown', elapsed: 2 },
+            { status: 2, saved: false, closed: 1, researchNavigations: 1, risk: status === 429 ? 'Cooldown' : null, elapsed: 2 },
           ]),
           ...['terminal_subresource', 'terminal_iframe'].map(stage => [
             `${stage}_${status}`,
@@ -573,6 +647,42 @@ print(json.dumps(results))
       expect(display).toContain('VNC password file missing');
       expect(refresh).toContain('bash scripts/terapeak-display.sh start');
       expect(refresh).not.toContain('SecurityTypes None');
+    });
+
+    test('H handoff rejects bare Enter and never launches login on EOF', () => {
+      const result = runPython(`
+import json
+from pathlib import Path
+import subprocess
+
+source = Path("scripts/terapeak-operator.sh").read_text()
+start = source.index("  bash scripts/terapeak-display.sh start")
+login_command = "scripts/terapeak-export.py --login"
+end = source.index(login_command, start) + len(login_command)
+gate = source[start:end]
+stubs = """
+bash() { printf 'display %s\\\\n' "@2"; }
+login() { printf 'login %s\\\\n' "@2"; }
+PYTHON_BIN=login
+""".replace("@2", chr(36) + "2")
+results = []
+for reply in ("\\n", "\\nREADY\\n"):
+    run = subprocess.run(["bash", "-ec", stubs + gate], input=reply,
+                         text=True, capture_output=True, check=False)
+    results.append({
+        "status": run.returncode,
+        "calls": [line for line in run.stdout.splitlines()
+                  if line.startswith(("display ", "login "))],
+        "waiting": "[operator:WAITING]" in run.stdout,
+        "unconfirmed": "noVNC handoff was not confirmed" in run.stderr,
+    })
+print(json.dumps(results))
+`);
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(JSON.parse(result.stdout)).toEqual([
+        { status: 1, calls: ['display start'], waiting: true, unconfirmed: true },
+        { status: 0, calls: ['display start', 'display check', 'login --login'], waiting: true, unconfirmed: false },
+      ]);
     });
 
     test('every real refresh passes machine-specific Cooldown gate before startup or export', () => {

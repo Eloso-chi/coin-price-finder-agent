@@ -70,10 +70,13 @@ invariant in rollback mode.
    main-document HTTP 403 is permitted only when its completed response text
    identifies a manual challenge on an allowed HTTPS eBay host. A sign-in URL
    alone is not proof; script/head text does not establish a manual challenge.
-   Explicit access denials override challenge wording. HTTP 429, unrecognized
-   security pages, and denied, incomplete, or unreadable HTTP 403 responses
-   still persist Cooldown and exit 2, including transient denials followed by
-   a ready page.
+   Explicit access denials override challenge wording. Confirmed denials,
+   HTTP 429, and hard security-page warnings (including identifiable hard
+   warnings in completed, trusted HTTP 403s) persist Cooldown and exit 2.
+   An inconclusive HTTP 403 (response not completed, unreadable, untrusted
+   origin, or unrecognized, including generic retry/security wording alone)
+   stops with exit 2 and a redacted reason without writing risk state.
+   Neither outcome is cleared by a later ready page; no retry is attempted.
    The helper opens Research at most once when needed and never refreshes a
    challenge. The user may operate the visible verification page manually;
    this does not authorize automated solving, refreshes, retries, or bypasses.
