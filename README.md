@@ -864,10 +864,11 @@ before cookies are saved; permitted manual challenges remain visible for up to
 600 seconds after terminal confirmation. Recognized human-verification pages
 (including `/splashui/captcha` and verified login-only HTTP 403 challenges)
 are left for you to handle manually; explicit denials, identifiable hard
-warnings, and rate limits still stop in Cooldown. Inconclusive login HTTP 403
-responses (including generic retry or security wording alone) stop for manual
-review without changing risk state. Collection stops and an
-already persisted Cooldown are unchanged.
+warnings, and rate limits still stop in Cooldown. If the initial sign-in page
+returns a completed but unrecognized HTTP 403 from a trusted eBay origin, the
+browser stays open for up to 120 seconds for you to refresh it manually.
+Other inconclusive 403s stop without changing risk state. The helper does not
+refresh automatically; collection stops and existing Cooldown are unchanged.
 Display checks include a bounded RFB greeting but still require visible client
 confirmation. See [the H startup runbook](docs/runbooks/local-scraper-wsl2.md#visible-windowsvs-code-handoff).
 

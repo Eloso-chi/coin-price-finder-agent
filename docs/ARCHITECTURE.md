@@ -995,9 +995,11 @@ page on an allowed HTTPS eBay host; status evidence is retained until classified
 outside response callbacks and checked before acting on DOM verdicts or
 reporting browser errors. Explicit denials, HTTP 429, and hard security-page
 warnings (including identifiable hard warnings in completed, trusted HTTP 403s)
-persist Cooldown and exit 2. Inconclusive HTTP 403 responses, including unreadable
-bodies or generic retry/security wording alone, exit 2 with a redacted reason
-and no risk-state write or retry.
+persist Cooldown and exit 2. For a completed but unrecognized 403 on the
+initial trusted sign-in document, the browser stays open up to 120 seconds for
+a user-initiated refresh. A new successful main-document navigation on an
+allowed HTTPS origin lets sign-in proceed. Other inconclusive 403s and a
+recovery timeout exit 2 without a risk-state write. There is no automatic retry.
 Cookie writing rechecks Research access after retrieval and waits/resnapshots
 within the original deadline if verification intervenes. Timeout/unconfirmed
 access leaves cookies unchanged. Collection hard stops and existing Cooldown

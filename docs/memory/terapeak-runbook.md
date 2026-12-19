@@ -90,9 +90,10 @@ cd "$(git rev-parse --show-toplevel)" && DISPLAY=":${TERAPEAK_VNC_DISPLAY:-1}" p
 # The helper opens Research at most once if needed, then waits up to 600s for
 # confirmed Research UI, allowing permitted manual login challenges to clear.
 # Recognized manual verification (including /splashui/captcha) stays open.
-# Login-only HTTP 403 requires completed, trusted eBay challenge evidence;
-# explicit denials, identifiable hard warnings, and HTTP 429 stop in Cooldown.
-# Unknown/unreadable HTTP 403s stop without changing risk state.
+# A completed but unrecognized 403 on the initial trusted sign-in document
+# gives you 120s to refresh manually. The helper never refreshes automatically.
+# Explicit denials, identifiable hard warnings, and HTTP 429 stop in Cooldown.
+# Other inconclusive 403s and a refresh timeout stop without writing risk state.
 # No cookies are saved on timeout/unconfirmed access; no compulsory second login.
 # A hard bot-warning stops with exit 2; do not retry or bypass it.
 ```
