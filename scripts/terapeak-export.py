@@ -42,6 +42,7 @@ Requirements:
 """
 
 import argparse
+import asyncio
 import csv
 import fcntl
 import json
@@ -53,7 +54,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 SCRIPT_MODULE_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_MODULE_DIR) not in sys.path:
@@ -1069,13 +1070,23 @@ def _is_no_valid_comps_error(msg):
 
 
 # ── Login Flow ──────────────────────────────────────────────
+def allowed_manual_login_origin(url):
+    try:
+        location = urlsplit(url)
+        return (
+            location.scheme == "https"
+            and location.hostname in ("www.ebay.com", "ebay.com", "signin.ebay.com")
+            and location.port in (None, 443)
+        )
+    except ValueError:
+        return False
+
+
 def manual_login_page_state(url, body):
     """Keep human verification distinct from an explicit login access denial."""
-    location = urlsplit(url)
-    if location.scheme != "https" or location.hostname not in (
-        "www.ebay.com", "ebay.com", "signin.ebay.com",
-    ):
+    if not allowed_manual_login_origin(url):
         return "unconfirmed"
+    location = urlsplit(url)
     path = location.path.lower()
     body = body.lower()
     if any(
@@ -1250,30 +1261,82 @@ def do_login():
         """)
         http_denials = set()
         inconclusive_forbidden = set()
+        unrecognized_forbidden = []
         pending_forbidden = {}
         completed_forbidden = set()
         navigation_revision = 0
+        last_main_response = None
+        response_awaiting_commit = None
+        last_committed_response = None
+        ready_response = None
+        ready_document_id = None
+        untrusted_navigation = False
+
+        def remember_login_origin(url):
+            nonlocal untrusted_navigation
+            if not allowed_manual_login_origin(url):
+                untrusted_navigation = True
+
+        def observe_login_request(request):
+            nonlocal response_awaiting_commit, last_committed_response, ready_response
+            if not request.is_navigation_request():
+                return
+            try:
+                main_frame = request.frame == page.main_frame
+            except PlaywrightError:
+                return  # The frame may not yet exist; also check response and commit.
+            if main_frame:
+                response_awaiting_commit = last_committed_response = ready_response = None
+                remember_login_origin(request.url)
 
         def observe_login_response(response):
-            nonlocal navigation_revision
+            nonlocal navigation_revision, last_main_response, response_awaiting_commit
+            nonlocal last_committed_response, ready_response
             if (
                 response.request.is_navigation_request()
                 and response.frame == page.main_frame
             ):
                 navigation_revision += 1
+                last_committed_response = ready_response = None
+                last_main_response = response_awaiting_commit = response
+                remember_login_origin(response.url)
+                if response.status in (301, 302, 303, 307, 308):
+                    target = response.headers.get("location")
+                    if target:
+                        try:
+                            remember_login_origin(urljoin(response.url, target))
+                        except ValueError:
+                            remember_login_origin("")
                 if response.status == 429:
                     http_denials.add(429)
                 elif response.status == 403:
                     pending_forbidden[id(response.request)] = response
 
         def observe_login_navigation(frame):
-            nonlocal navigation_revision
+            nonlocal navigation_revision, response_awaiting_commit, last_committed_response
             if frame == page.main_frame:
                 navigation_revision += 1
+                # History and fragment updates do not clear or establish readiness.
+                if response_awaiting_commit is not None:
+                    last_committed_response = response_awaiting_commit
+                    response_awaiting_commit = None
+                remember_login_origin(frame.url)
+
+        def observe_login_readiness():
+            nonlocal ready_response, ready_document_id, last_committed_response
+            ready_response = last_committed_response
+            ready_document_id = None
+            last_committed_response = None
 
         def complete_login_response(request):
             if id(request) in pending_forbidden:
                 completed_forbidden.add(id(request))
+
+        def fail_login_response(request):
+            key = id(request)
+            if key in pending_forbidden and key not in completed_forbidden:
+                del pending_forbidden[key]
+                inconclusive_forbidden.add("response_not_completed")
 
         def has_http_block():
             # Body reads can yield to Playwright; keep unresolved evidence until classified.
@@ -1293,19 +1356,186 @@ def do_login():
                     elif state == "unconfirmed":
                         inconclusive_forbidden.add("untrusted_response_origin")
                     else:
-                        inconclusive_forbidden.add("unrecognized_response")
-            return bool(http_denials or inconclusive_forbidden or pending_forbidden)
+                        unrecognized_forbidden.append(response)
+            return bool(http_denials or inconclusive_forbidden or unrecognized_forbidden or pending_forbidden)
 
-        def stop_on_http_block():
+        def stop_on_http_block(defer_pending=False):
             if not has_http_block():
+                return
+            if defer_pending and pending_forbidden and not http_denials:
                 return
             if http_denials:
                 persist_hard_challenge_cooldown()
                 print(f"[risk:FAIL] Main-document HTTP {sorted(http_denials)} access denial, hard warning, or rate limit during login; Cooldown persisted. Stop.")
             else:
-                reasons = sorted(inconclusive_forbidden | ({"response_not_completed"} if pending_forbidden else set()))
-                print(f"[risk:FAIL] Main-document HTTP 403 inconclusive during login ({', '.join(reasons)}); Cooldown unchanged. Stop for manual review.")
+                reasons = set(inconclusive_forbidden)
+                if unrecognized_forbidden:
+                    reasons.add("unrecognized_response")
+                if pending_forbidden:
+                    reasons.add("response_not_completed")
+                print(f"[risk:FAIL] Main-document HTTP 403 inconclusive during login ({', '.join(sorted(reasons))}); Cooldown unchanged. Stop for manual review.")
             raise SystemExit(2)
+
+        def inspect_login_document(snapshot_deadline):
+            nonlocal ready_document_id
+            response = ready_response
+            revision = navigation_revision
+            timeout_ms = min(1000, (snapshot_deadline - time.monotonic()) * 1000)
+            if response is None or not allowed_manual_login_origin(page.url) or timeout_ms <= 0:
+                return None
+
+            async def read_isolated_document():
+                world = await login_cdp._impl_obj.send("Page.createIsolatedWorld", {
+                    "frameId": login_frame_id,
+                    "worldName": "terapeak-manual-login",
+                })
+                return await login_cdp._impl_obj.send("Runtime.evaluate", {
+                    "contextId": world["executionContextId"],
+                    "returnByValue": True,
+                    "timeout": timeout_ms,
+                    "expression": """(() => {
+                        const nav = performance.getEntriesByType('navigation')[0];
+                        if (!nav || !document.body || document.readyState === 'loading') return null;
+                        return JSON.stringify([
+                            location.href, nav.name, nav.responseStatus, performance.timeOrigin,
+                            document.body.innerText.slice(0, 12000),
+                        ]);
+                    })()""",
+                })
+
+            try:
+                # CDPSession.send has no timeout. Bound both commands on the
+                # existing Playwright loop, including time queued in Chromium.
+                result = login_cdp._sync(asyncio.wait_for(read_isolated_document(), timeout_ms / 1000))
+            except (asyncio.TimeoutError, PlaywrightTimeout):
+                return None
+            except PlaywrightError as error:
+                if not any(reason in str(error) for reason in (
+                    "Execution context was destroyed",
+                    "Cannot find context with specified id",
+                    "Execution was terminated",
+                )):
+                    raise
+                return None
+            wire = result.get("result", {}).get("value") if "exceptionDetails" not in result else None
+            if not isinstance(wire, str) or navigation_revision != revision or ready_response is not response:
+                return None
+            try:
+                snapshot = json.loads(wire)
+            except (ValueError, RecursionError):
+                return None
+            if not isinstance(snapshot, list) or len(snapshot) != 5:
+                return None
+            url, document_url, status, document_id, body = snapshot
+            if (
+                not all(isinstance(value, str) for value in (url, document_url, body))
+                or type(status) is not int
+                or type(document_id) not in (int, float)
+                or not -sys.float_info.max <= document_id <= sys.float_info.max
+                or len(body) > 12000
+                or url != page.url or not allowed_manual_login_origin(url)
+                or document_url.partition("#")[0] != response.url.partition("#")[0]
+                or status != response.status
+                or (ready_document_id is not None and document_id != ready_document_id)
+            ):
+                return None
+            ready_document_id = document_id
+            return response, document_id, revision, manual_login_page_state(url, body)
+
+        def current_login_state(snapshot):
+            if (
+                snapshot is not None and snapshot[0] is ready_response
+                and snapshot[2] == navigation_revision
+            ):
+                return snapshot[3]
+            return None
+
+        def stop_on_live_login_warning(state):
+            if state in ("explicit_denial", "hard_challenge"):
+                persist_hard_challenge_cooldown()
+                print("[risk:FAIL] Hard login warning or explicit denial; Cooldown persisted. Stop.")
+                raise SystemExit(2)
+
+        def stop_on_untrusted_recovery():
+            if untrusted_navigation:
+                print("[risk:FAIL] Manual sign-in recovery reached an untrusted origin; cookies were not saved. Stop.")
+                raise SystemExit(2)
+
+        def wait_for_manual_login_reload(initial_response, initial_document):
+            timeout_seconds = 120
+            deadline = time.monotonic() + timeout_seconds
+            print("[risk:WAITING] Main-document HTTP 403 inconclusive during login (unrecognized_response); Cooldown unchanged.")
+            print(f"You have {timeout_seconds}s to refresh the sign-in page yourself in noVNC. The helper will not reload it.")
+            while not page.is_closed():
+                # Pump even at the deadline to classify already-queued hard evidence.
+                page.wait_for_timeout(0)
+                has_http_block()
+                if http_denials:
+                    stop_on_http_block()
+                if page.is_closed():
+                    break
+                snapshot = inspect_login_document(deadline)
+                if not page.is_closed():
+                    page.wait_for_timeout(0)
+                has_http_block()
+                if http_denials:
+                    stop_on_http_block()
+                state = current_login_state(snapshot)
+                stop_on_live_login_warning(state)
+                stop_on_http_block(defer_pending=True)
+                if not pending_forbidden:
+                    stop_on_untrusted_recovery()
+                    if state is not None:
+                        response, document_id, _, _ = snapshot
+                        if (
+                            response is not initial_response
+                            and document_id != initial_document
+                            and 200 <= response.status < 300
+                            and state != "generic_warning"
+                            and not page.is_closed()
+                            and time.monotonic() < deadline
+                        ):
+                            return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                page.wait_for_timeout(min(2000, remaining * 1000))
+            stop_on_http_block()
+            stop_on_untrusted_recovery()
+            print("[risk:FAIL] Manual sign-in recovery did not complete; cookies were not saved. Stop.")
+            raise SystemExit(2)
+
+        def confirm_login_document():
+            deadline = time.monotonic() + 1
+            while True:
+                has_http_block()
+                if http_denials:
+                    stop_on_http_block()
+                if page.is_closed():
+                    stop_on_http_block()
+                    stop_on_untrusted_recovery()
+                    return False
+                response, revision = ready_response, navigation_revision
+                snapshot = inspect_login_document(deadline)
+                if not page.is_closed():
+                    page.wait_for_timeout(0)
+                has_http_block()
+                if http_denials:
+                    stop_on_http_block()
+                state = current_login_state(snapshot)
+                stop_on_live_login_warning(state)
+                stop_on_http_block()
+                stop_on_untrusted_recovery()
+                if not page.is_closed() and time.monotonic() < deadline:
+                    if (
+                        state is None and response is not None
+                        and ready_response is response and revision != navigation_revision
+                    ):
+                        continue  # The same ready document moved; read it at its new URL.
+                    if state is not None and state != "generic_warning":
+                        return True
+                print("[risk:FAIL] Live login page inconclusive; cookies were not saved. Stop for manual review.")
+                raise SystemExit(2)
 
         def confirm_cookie_write():
             stop_on_http_block()
@@ -1319,22 +1549,48 @@ def do_login():
 
         try:
             page = context.new_page()
+            page.on("request", observe_login_request)
             page.on("response", observe_login_response)
             page.on("requestfinished", complete_login_response)
+            page.on("requestfailed", fail_login_response)
             page.on("framenavigated", observe_login_navigation)
+            page.on("domcontentloaded", observe_login_readiness)
+            login_cdp = context.new_cdp_session(page)
+            login_frame_id = login_cdp.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
             print("Opening eBay login page...")
-            page.goto(
+            initial_response = page.goto(
                 EBAY_LOGIN_URL, wait_until="domcontentloaded", timeout=30000,
             )
-            stop_on_http_block()
-            initial_state = manual_research_access_state(page)
-            stop_on_http_block()
-            if initial_state == "hard_challenge":
-                persist_hard_challenge_cooldown()
-                print("[risk:FAIL] Explicit login denial or unrecognized security page; Cooldown persisted. Stop.")
-                raise SystemExit(2)
+            has_http_block()
+            if (
+                initial_response is not None
+                and initial_response is last_main_response
+                and initial_response.url == page.url
+                and unrecognized_forbidden == [initial_response]
+                and not (http_denials or inconclusive_forbidden or pending_forbidden)
+            ):
+                snapshot = inspect_login_document(time.monotonic() + 1)
+                has_http_block()
+                if http_denials:
+                    stop_on_http_block()
+                state = current_login_state(snapshot)
+                stop_on_live_login_warning(state)
+                if (
+                    state is not None and snapshot[0] is initial_response
+                    and unrecognized_forbidden == [initial_response]
+                    and not (http_denials or inconclusive_forbidden or pending_forbidden)
+                ):
+                    stop_on_untrusted_recovery()
+                    unrecognized_forbidden.clear()
+                    wait_for_manual_login_reload(initial_response, snapshot[1])
+            if not confirm_login_document():
+                return False
 
             input("\n>>> Log in to eBay, then press ENTER in this terminal. Leave the browser open... ")
+            if not page.is_closed():
+                page.wait_for_timeout(0)
+            if not confirm_login_document():
+                return False
             deadline = time.monotonic() + 600
             navigation_state = {"research_requested": False}
             while time.monotonic() < deadline:

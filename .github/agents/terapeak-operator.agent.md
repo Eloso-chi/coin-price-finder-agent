@@ -97,9 +97,10 @@ When the user says to follow the runbook, quote the runbook step number before e
   helper waits up to 600s for confirmed Research UI, handles permitted manual
   challenges without refresh/retry, and closes the browser itself. Hard
   denials and other confirmed hard signals persist Cooldown and exit 2.
-  Inconclusive login HTTP 403s stop with exit 2 and a redacted reason without
-  writing Cooldown. Do not retry challenged
-  sessions or bypass risk-state Cooldown.
+  At `[risk:WAITING]`, the user has up to 120 seconds to refresh the initial
+  unrecognized sign-in response inside noVNC. The helper never refreshes for
+  them. Other inconclusive 403s and a recovery timeout stop without writing
+  Cooldown. Do not retry challenged sessions or bypass risk-state Cooldown.
 6. Confirm login completed or report why the gate stopped before collection.
 7. Report startup state:
    - H: `cache/terapeak-startup-state.json`

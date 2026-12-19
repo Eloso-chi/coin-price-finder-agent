@@ -124,8 +124,8 @@ function runPython(snippet) {
   const scriptDir = toWslPath(path.join(PROJECT_ROOT, 'scripts'));
   if (process.platform === 'win32') {
     return childProcess.spawnSync('wsl', [
-      'env', `PYTHONPATH=${scriptDir}`, 'python3', '-c', snippet,
-    ], { encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 10000 });
+      'env', `PYTHONPATH=${scriptDir}`, 'python3', '-',
+    ], { input: snippet, encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 10000 });
   }
   return childProcess.spawnSync('python3', ['-c', snippet], {
     encoding: 'utf8', cwd: PROJECT_ROOT, timeout: 10000,
@@ -160,15 +160,17 @@ ADMIN_API_KEY=test-key-12345
     test('guarded login waits for manual Research clearance and isolates cookie/Cooldown writes', () => {
       const result = runPython(`
 import ast
+import asyncio
 import contextlib
 import io
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import types
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from _terapeak_risk import cooldown_remaining_seconds, load_state, write_state
 
@@ -178,7 +180,7 @@ names = {
     "manual_research_access_state", "wait_for_manual_research_access",
     "do_login", "persist_hard_challenge_cooldown", "save_cookies",
     "CooldownPersistenceError", "manual_login_page_state",
-    "ManualLoginResponseText", "ManualLoginPageChanged",
+    "ManualLoginResponseText", "ManualLoginPageChanged", "allowed_manual_login_origin",
 }
 definitions = [
     node for node in source.body
@@ -191,7 +193,8 @@ for node in source.body:
     ):
         definitions.append(node)
 namespace = {
-    "Path": Path, "json": json, "os": os, "urlsplit": urlsplit,
+    "asyncio": asyncio,
+    "Path": Path, "json": json, "os": os, "sys": sys, "urljoin": urljoin, "urlsplit": urlsplit,
     "HTMLParser": HTMLParser,
     "random": types.SimpleNamespace(randint=lambda *_: 0),
     "has_display": lambda: True,
@@ -206,7 +209,6 @@ class BrowserTimeout(BrowserError): pass
 sync_api = types.ModuleType("playwright.sync_api")
 sync_api.Error = BrowserError
 sync_api.TimeoutError = BrowserTimeout
-import sys
 sys.modules["playwright"] = types.ModuleType("playwright")
 sys.modules["playwright.sync_api"] = sync_api
 namespace["PlaywrightTimeout"] = BrowserTimeout
@@ -224,6 +226,25 @@ for scenario in (
     "signin_browser_error", "signin_browser_error_403", "signin_browser_error_429",
     "signin_script_only_403", "signin_blocked_prompt_403", "signin_manual_timeout_403",
     "signin_hard_warning_403", "signin_generic_retry_403", "signin_dom_retry",
+    "signin_reload_ok_403", "signin_reload_repeat_403",
+    "signin_reload_rate_limit_403", "signin_reload_subresource_403", "signin_reload_untrusted_403",
+    "signin_reload_split_denial_403", "signin_reload_split_solvable_403",
+    "signin_reload_split_failed_403", "signin_reload_split_unfinished_403",
+    "signin_reload_final_rate_limit_403", "signin_reload_final_denial_403", "signin_reload_late_403",
+    "signin_reload_uncommitted_403", "signin_reload_same_document_403", "signin_reload_delayed_ready_403",
+    "signin_reload_wrong_port_403", "signin_reload_default_port_403", "signin_reload_redirect_403",
+    "signin_initial_wrong_port_403", "signin_initial_redirect_403",
+    "signin_initial_live_warning_403", "signin_reload_live_warning_403",
+    "signin_reload_stale_warning_403", "signin_reload_generic_warning_403",
+    "signin_reload_ready_history_403", "signin_reload_handoff_untrusted_403",
+    "signin_reload_handoff_rate_limit_403", "signin_reload_handoff_generic_403",
+    "signin_reload_handoff_denial_403", "signin_reload_stalled_403",
+    "signin_reload_stalled_rate_limit_403", "signin_reload_ready_then_request_403",
+    "signin_reload_handoff_history_403", "signin_reload_handoff_history_deadline_403",
+    "signin_reload_final_wire_403", "signin_reload_final_wire_denial_403",
+    *(f"signin_reload_handoff_wire_{kind}_403" for kind in (
+        "nonstring", "syntax", "shape", "bodytype", "nonfinite", "boolean", "oversize",
+    )),
     "cookie_homepage_timeout", "cookie_homepage_manual_return",
     "cookie_visibility_manual_403", "cookie_visibility_timeout_403",
     "cookie_navigation_return",
@@ -243,7 +264,8 @@ for scenario in (
     cookie_file = root / "cookies.json"
     cookie_file.write_text("original-cookie-jar", encoding="utf-8")
     risk_file = root / "risk.json"
-    if scenario == "signin_decode_error_403":
+    existing_cooldown_cases = ("signin_decode_error_403", "signin_reload_subresource_403")
+    if scenario in existing_cooldown_cases:
         original_cookies = cookie_file.read_bytes()
         original_risk = (
             b'{"state": "Cooldown", "reason": "prior_warning", "run_id": "test", '
@@ -253,8 +275,11 @@ for scenario in (
         assert cooldown_remaining_seconds(load_state(str(risk_file)), 86400) == 0
     clock = {"now": 0}
     calls = {"goto": [], "close": 0, "input": 0, "cookies": 0}
-    response_handlers = {"response": [], "requestfinished": [], "framenavigated": []}
+    response_handlers = {event: [] for event in (
+        "request", "response", "requestfinished", "requestfailed", "framenavigated", "domcontentloaded",
+    )}
     pending_responses = []
+    handoff_events = []
     manual_cases = {
         "splash_challenge", "signin_security_prompt", "signin_manual_403",
         "terminal_manual_403", "wait_manual_403", "cookie_manual_403",
@@ -262,9 +287,18 @@ for scenario in (
         "cookie_homepage_timeout", "cookie_homepage_manual_return",
         "cookie_visibility_manual_403", "cookie_visibility_timeout_403",
         "cookie_navigation_return",
+        "signin_reload_ok_403",
+        "signin_reload_delayed_ready_403", "signin_reload_split_solvable_403",
+        "signin_reload_default_port_403",
+        "signin_reload_ready_history_403",
+        "signin_reload_handoff_history_403",
     }
 
-    def emit_response(status, navigation=True, main_frame=True, body=None, url=None, finished=True):
+    def emit(event, *args):
+        for handler in response_handlers[event]:
+            handler(*args)
+
+    def emit_response(status, navigation=True, main_frame=True, body=None, url=None, finished=True, location=None):
         body_text = page.body if body is None else body
         def response_text():
             if scenario == "signin_unreadable_403":
@@ -274,19 +308,21 @@ for scenario in (
             if scenario == "signin_body_dispatch_403" and body is None:
                 emit_response(403, body="<body>Access denied</body>")
             return body_text
-        request = types.SimpleNamespace(is_navigation_request=lambda: navigation)
+        url = page.url if url is None else url
+        frame = page.main_frame if main_frame else object()
+        request = types.SimpleNamespace(is_navigation_request=lambda: navigation, frame=frame, url=url)
         response = types.SimpleNamespace(
             status=status,
             request=request,
-            frame=page.main_frame if main_frame else object(),
-            url=page.url if url is None else url,
+            frame=frame,
+            url=url,
+            headers={"location": location} if location else {},
             text=response_text,
         )
-        for handler in response_handlers["response"]:
-            handler(response)
+        emit("request", request)
+        emit("response", response)
         if finished:
-            for handler in response_handlers["requestfinished"]:
-                handler(request)
+            emit("requestfinished", request)
         return response
 
     def queue_manual_responses():
@@ -312,18 +348,84 @@ for scenario in (
         body = "Sign in"
         closed = False
         first = None
-        main_frame = object()
+        main_frame = types.SimpleNamespace(url=url)
+        document_id = 0
+        document_ready = False
         inspection_interrupted = False
+        handoff_reads = 0
         def on(self, event, handler):
             assert event in response_handlers
             response_handlers[event].append(handler)
         def wait_for_timeout(self, milliseconds):
-            assert milliseconds == 0
+            if milliseconds:
+                assert calls["input"] == 0 and 0 < milliseconds <= 2000
+                pump_recovery(milliseconds / 1000)
             while pending_responses:
                 emit_response(*pending_responses.pop(0))
-            if scenario.startswith("terminal_timeout_"):
+            while handoff_events:
+                handoff_events.pop(0)()
+            if scenario.startswith("terminal_timeout_") and calls["input"]:
                 raise BrowserTimeout("test navigation timed out")
         def goto(self, url, **_kwargs):
+            response = self.navigate(url)
+            self.commit(response)
+            return response
+        def commit(self, response, ready=True):
+            self.url = response.url
+            self.main_frame.url = self.url
+            self.document_url = response.url
+            self.document_status = response.status
+            self.document_id += 1
+            self.document_ready = False
+            emit("framenavigated", self.main_frame)
+            if ready:
+                self.ready()
+        def ready(self):
+            self.document_ready = True
+            emit("domcontentloaded")
+        def history(self, url):
+            self.url = self.main_frame.url = url
+            emit("framenavigated", self.main_frame)
+        def read_document(self, timeout):
+            assert 0 < timeout <= 1000
+            assert self.document_ready
+            if scenario.startswith("signin_reload_stalled_") and clock["now"] >= 119.75:
+                assert timeout == 250
+                clock["now"] += timeout / 1000
+                if scenario.endswith("rate_limit_403"):
+                    pending_responses.append((429, True, True))
+                raise asyncio.TimeoutError("test stalled renderer")
+            snapshot = (self.url, self.document_url, self.document_status, self.document_id, self.inner_text())
+            def read_primitive():
+                if calls["input"] and scenario.startswith("signin_reload_handoff_history_"):
+                    self.handoff_reads += 1
+                    assert timeout == 1000 - 250 * (self.handoff_reads - 1)
+                    if self.handoff_reads == 1 or scenario.endswith("history_deadline_403"):
+                        clock["now"] += .25
+                        self.history(self.url.split("#")[0] + f"#read-{self.handoff_reads}")
+                    elif self.handoff_reads == 2:
+                        clock["now"] += .25
+                        handoff_events.append(lambda: self.history(self.url.split("#")[0] + "#pumped"))
+                if calls["input"] and "_handoff_wire_" in scenario:
+                    kind = scenario.rsplit("_", 2)[1]
+                    return {
+                        "nonstring": snapshot,
+                        "syntax": "{private=do-not-log",
+                        "shape": json.dumps(snapshot[:4]),
+                        "bodytype": json.dumps((*snapshot[:4], ["Access denied"])),
+                        "nonfinite": json.dumps((*snapshot[:3], float("nan"), "Access denied")),
+                        "boolean": json.dumps((*snapshot[:3], True, "Access denied")),
+                        "oversize": json.dumps((*snapshot[:4], "Access denied" + " " * 12000)),
+                    }[kind]
+                if scenario.startswith("signin_reload_final_wire_") and clock["now"] == 119.75:
+                    assert timeout == 250
+                    clock["now"] += .25
+                    if scenario.endswith("denial_403"):
+                        pending_responses.append((403, True, True, "<body>Access denied</body>"))
+                    return "{private=do-not-log"
+                return json.dumps(snapshot)
+            return read_primitive()
+        def navigate(self, url):
             calls["goto"].append(url)
             self.url = url
             self.body = "Sign in" if "signin." in url else "Research"
@@ -355,6 +457,15 @@ for scenario in (
                 elif scenario == "signin_generic_retry_403":
                     self.url = url
                     self.body = "Try again later"
+                elif scenario.startswith("signin_reload_"):
+                    self.body = "Service unavailable."
+                elif scenario.startswith("signin_initial_"):
+                    self.body = "Unusual activity detected." if scenario.endswith("live_warning_403") else "Service unavailable."
+                    if scenario.endswith("wrong_port_403"):
+                        self.url = "https://signin.ebay.com:8443/?private=do-not-log"
+                    if scenario.endswith("redirect_403"):
+                        emit_response(302, url=url, location="https://signin.ebay.com:8443/?private=do-not-log")
+                    return emit_response(403, body="<body>Service unavailable.</body>")
                 elif scenario == "signin_dom_retry":
                     self.body = "Try again later. Are you a human?"
                 status = int(scenario.rsplit("_", 1)[1]) if scenario.endswith(("_403", "_429")) else 200
@@ -412,9 +523,30 @@ for scenario in (
         def is_closed(self): return self.closed
 
     page = Page()
+    class LoginCDP:
+        _sync = staticmethod(asyncio.run)
+        def __init__(self):
+            self._impl_obj = types.SimpleNamespace(send=self.send_async)
+            self.isolated_document = None
+        def send(self, command):
+            assert command == "Page.getFrameTree"
+            return {"frameTree": {"frame": {"id": "test-main-frame"}}}
+        async def send_async(self, command, params):
+            if command == "Page.createIsolatedWorld":
+                assert params == {"frameId": "test-main-frame", "worldName": "terapeak-manual-login"}
+                self.isolated_document = page.document_id
+                return {"executionContextId": self.isolated_document}
+            assert command == "Runtime.evaluate"
+            assert self.isolated_document == page.document_id == params["contextId"]
+            assert params["returnByValue"] is True
+            return {"result": {"value": page.read_document(params["timeout"])}}
+
     class Context:
         def add_init_script(self, _script): pass
         def new_page(self): return page
+        def new_cdp_session(self, target):
+            assert target is page
+            return LoginCDP()
         def cookies(self):
             calls["cookies"] += 1
             if scenario == "cookie_navigation_return" and calls["cookies"] == 1:
@@ -446,19 +578,33 @@ for scenario in (
 
     def terminal_input(_prompt):
         calls["input"] += 1
+        if scenario.startswith("signin_reload_"):
+            assert calls["goto"] == [namespace["EBAY_LOGIN_URL"]]
+            assert page.document_ready and page.document_status == 200
         if scenario == "signin_manual_timeout_403":
             return ""
         if scenario == "closed":
             page.closed = True
         elif scenario != "already_ready":
-            page.url = "https://www.ebay.com/"
-            page.body = "Signed in"
-        if scenario.startswith(("terminal_", "state_transient_", "cookie_handoff_", "cookie_inspection_")):
+            def finish_signin():
+                if scenario.endswith(("handoff_untrusted_403", "handoff_rate_limit_403")):
+                    page.commit(emit_response(200, url="https://signin.ebay.com:8443/?private=do-not-log"))
+                    if scenario.endswith("handoff_rate_limit_403"):
+                        emit_response(429)
+                if scenario.startswith(("terminal_", "state_transient_", "cookie_handoff_", "cookie_inspection_")):
+                    page.body = "Research keywords"
+                    page.visible = True
+                    target = namespace["EBAY_RESEARCH_URL"]
+                else:
+                    page.body = (
+                        "Try again later" if scenario.endswith("handoff_generic_403") else
+                        "Access denied" if scenario.endswith("handoff_denial_403") else "Signed in"
+                    )
+                    target = "https://www.ebay.com/"
+                page.commit(emit_response(200, url=target))
             if scenario.startswith("terminal_"):
                 queue_manual_responses()
-            page.url = namespace["EBAY_RESEARCH_URL"]
-            page.body = "Research keywords"
-            page.visible = True
+            handoff_events.append(finish_signin)
         return ""
     def sleep(seconds):
         if scenario.startswith(("cookie_homepage_", "cookie_visibility_")):
@@ -467,6 +613,7 @@ for scenario in (
             assert calls["close"] == 0
             assert cookie_file.read_text(encoding="utf-8") == "original-cookie-jar"
         clock["now"] += seconds
+        assert not scenario.startswith("signin_reload_") or calls["input"] != 0
         if scenario == "cookie_visibility_manual_403":
             page.url = namespace["EBAY_RESEARCH_URL"]
             page.body = "Research keywords"
@@ -485,9 +632,87 @@ for scenario in (
             page.url = namespace["EBAY_RESEARCH_URL"]
             page.body = "Research keywords"
             page.visible = True
+    split_request = None
+    def pump_recovery(seconds):
+        global split_request
+        clock["now"] += seconds
+        if scenario.startswith("signin_reload_") and calls["input"] == 0:
+            assert calls["close"] == 0
+            assert calls["goto"] == [namespace["EBAY_LOGIN_URL"]]
+            assert cookie_file.read_text(encoding="utf-8") == "original-cookie-jar"
+            signin = namespace["EBAY_LOGIN_URL"]
+            if clock["now"] == 2:
+                if "_handoff_" in scenario or scenario in (
+                    "signin_reload_ok_403", "signin_reload_untrusted_403",
+                    "signin_reload_delayed_ready_403", "signin_reload_default_port_403",
+                    "signin_reload_wrong_port_403", "signin_reload_redirect_403",
+                    "signin_reload_live_warning_403", "signin_reload_generic_warning_403",
+                    "signin_reload_ready_history_403", "signin_reload_ready_then_request_403",
+                ):
+                    target = signin
+                    if scenario == "signin_reload_untrusted_403":
+                        page.commit(emit_response(200, url="https://signin.ebay.com.invalid/?private=do-not-log"))
+                    if scenario == "signin_reload_wrong_port_403":
+                        page.commit(emit_response(200, url="https://signin.ebay.com:8443/?private=do-not-log"))
+                    if scenario == "signin_reload_default_port_403":
+                        target = "https://signin.ebay.com:443/?private=do-not-log"
+                    if scenario == "signin_reload_redirect_403":
+                        emit_response(302, url=signin, location="http://signin.ebay.com/?private=do-not-log")
+                    page.body = (
+                        "Unusual activity detected." if scenario.endswith("live_warning_403") else
+                        "Try again later." if scenario.endswith("generic_warning_403") else "Sign in"
+                    )
+                    page.commit(emit_response(200, url=target), ready=not scenario.endswith("delayed_ready_403"))
+                    if scenario.endswith("ready_history_403"):
+                        page.history("https://signin.ebay.com/continue#ready")
+                    if scenario.endswith("ready_then_request_403"):
+                        emit("request", types.SimpleNamespace(
+                            is_navigation_request=lambda: True, frame=page.main_frame, url=signin,
+                        ))
+                elif "_split_" in scenario or scenario == "signin_reload_final_denial_403":
+                    body = (
+                        "Are you a human?" if scenario.endswith("split_solvable_403") else
+                        "Access denied" if scenario.endswith(("split_denial_403", "final_denial_403")) else
+                        "Service unavailable."
+                    )
+                    split_request = emit_response(403, body=body, finished=False).request
+                    if "_split_" in scenario:
+                        page.body = "Sign in"
+                        page.commit(emit_response(200, url=signin))
+                elif scenario.endswith(("uncommitted_403", "same_document_403", "stale_warning_403")):
+                    if scenario.endswith("stale_warning_403"):
+                        page.body = "Access denied"
+                    emit_response(200, url=page.url)
+                    if scenario.endswith("same_document_403"):
+                        page.history(page.url + "#not-a-new-document")
+                elif scenario == "signin_reload_repeat_403":
+                    emit_response(403)
+                elif scenario == "signin_reload_rate_limit_403":
+                    emit_response(429)
+                else:
+                    emit_response(200, navigation=False)
+            if clock["now"] == 4:
+                if scenario.endswith(("split_denial_403", "split_solvable_403")):
+                    emit("requestfinished", split_request)
+                elif scenario.endswith("split_failed_403"):
+                    emit("requestfailed", split_request)
+                elif scenario.endswith("delayed_ready_403"):
+                    page.ready()
+            if clock["now"] == 118 and scenario.startswith(("signin_reload_stalled_", "signin_reload_final_wire_")):
+                clock["now"] = 119.75
+                page.body = "Sign in"
+                page.commit(emit_response(200, url=signin))
+            if clock["now"] == 120:
+                if scenario.endswith("final_rate_limit_403"):
+                    emit_response(429)
+                if scenario.endswith("final_denial_403"):
+                    emit("requestfinished", split_request)
+                if scenario.endswith(("late_403", "final_rate_limit_403")):
+                    page.body = "Sign in"
+                    page.commit(emit_response(200, url=signin))
     def persist(path, state, reason, run_id):
         assert Path(path) == risk_file
-        assert scenario != "signin_decode_error_403", "decode failure must not write risk state"
+        assert scenario not in existing_cooldown_cases, "inconclusive login must not write risk state"
         if scenario == "persistence_failure" or scenario.startswith("terminal_persistence_failure_"):
             raise OSError("test storage unavailable")
         return write_state(path, state, reason, run_id)
@@ -519,12 +744,36 @@ for scenario in (
         "signin_decode_error_403": "unreadable_response",
         "signin_script_only_403": "unrecognized_response",
         "signin_generic_retry_403": "unrecognized_response",
+        "signin_initial_wrong_port_403": "untrusted_response_origin",
+        "signin_reload_split_failed_403": "response_not_completed",
+        "signin_reload_split_unfinished_403": "response_not_completed",
     }.get(scenario)
     if expected_reason:
         assert f"inconclusive during login ({expected_reason}); Cooldown unchanged" in diagnostics, diagnostics
+    if scenario in ("signin_unknown_403", "signin_script_only_403", "signin_generic_retry_403") or scenario.startswith("signin_reload_"):
+        assert diagnostics.count("refresh the sign-in page yourself in noVNC") == 1, diagnostics
+        expected_gotos = [namespace["EBAY_LOGIN_URL"]]
+        if scenario in manual_cases:
+            expected_gotos.append(namespace["EBAY_RESEARCH_URL"])
+        assert calls["goto"] == expected_gotos
+    if scenario in ("signin_unknown_403", "signin_reload_subresource_403"):
+        assert "Manual sign-in recovery did not complete; cookies were not saved." in diagnostics, diagnostics
+    if scenario in (
+        "signin_reload_untrusted_403", "signin_reload_wrong_port_403",
+        "signin_reload_redirect_403", "signin_initial_redirect_403", "signin_reload_handoff_untrusted_403",
+    ):
+        assert "Manual sign-in recovery reached an untrusted origin" in diagnostics, diagnostics
+    if scenario in ("signin_dom_retry", "signin_reload_handoff_generic_403", "signin_reload_handoff_history_deadline_403") or "_handoff_wire_" in scenario:
+        assert "Live login page inconclusive" in diagnostics, diagnostics
+    if scenario.endswith(("handoff_rate_limit_403", "stalled_rate_limit_403")):
+        assert "HTTP [429] access denial, hard warning, or rate limit" in diagnostics, diagnostics
+    if scenario.startswith("signin_initial_"):
+        assert "[risk:WAITING]" not in diagnostics, diagnostics
+    if scenario.endswith(("live_warning_403", "handoff_denial_403")):
+        assert "Hard login warning or explicit denial; Cooldown persisted" in diagnostics, diagnostics
     if scenario in (
         "signin_denial_403", "signin_blocked_prompt_403", "signin_body_dispatch_403",
-        "signin_browser_error_403", "signin_hard_warning_403",
+        "signin_browser_error_403", "signin_hard_warning_403", "signin_reload_final_wire_denial_403",
     ):
         assert "HTTP [403] access denial, hard warning, or rate limit during login; Cooldown persisted" in diagnostics, diagnostics
     if scenario.startswith("signin_browser_error"):
@@ -540,9 +789,9 @@ for scenario in (
     if status == 2:
         assert calls["cookies"] == (1 if scenario.startswith(("cookie_handoff_", "cookie_inspection_")) else 0)
         assert cookie_file.read_text(encoding="utf-8") == "original-cookie-jar"
-        if risk_file.exists() and scenario != "signin_decode_error_403":
+        if risk_file.exists() and scenario not in existing_cooldown_cases:
             assert load_state(str(risk_file))["reason"] == "hard_challenge_signal"
-    if scenario == "signin_decode_error_403":
+    if scenario in existing_cooldown_cases:
         assert risk_file.read_bytes() == original_risk
         assert cookie_file.read_bytes() == original_cookies
         assert calls["goto"] == [namespace["EBAY_LOGIN_URL"]]
@@ -550,7 +799,7 @@ for scenario in (
         assert calls["input"] == 1
         assert not risk_file.exists()
     if scenario.startswith("signin_") and scenario not in manual_cases and not scenario.startswith("signin_transient_"):
-        assert calls["input"] == 0
+        assert calls["input"] == (1 if "_handoff_" in scenario else 0)
     if scenario == "cookie_manual_403":
         assert calls["cookies"] == 2
     if scenario.startswith("cookie_homepage_"):
@@ -588,7 +837,7 @@ print(json.dumps(results))
         wait_manual_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
         cookie_manual_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
         signin_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_unknown_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_unknown_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
         signin_inspection_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
         signin_body_dispatch_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
         signin_browser_error: { status: false, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
@@ -598,10 +847,50 @@ print(json.dumps(results))
         signin_untrusted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
         signin_unreadable_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
         signin_decode_error_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_script_only_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_script_only_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
         signin_hard_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
-        signin_generic_retry_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
-        signin_dom_retry: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_generic_retry_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_ok_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
+        signin_reload_repeat_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_reload_rate_limit_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 2 },
+        signin_reload_subresource_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 120 },
+        signin_reload_untrusted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_reload_split_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 4 },
+        signin_reload_split_solvable_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 4 },
+        signin_reload_split_failed_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 4 },
+        signin_reload_split_unfinished_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_final_rate_limit_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 120 },
+        signin_reload_final_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 120 },
+        signin_reload_late_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_uncommitted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_same_document_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_delayed_ready_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 4 },
+        signin_reload_wrong_port_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_reload_default_port_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
+        signin_reload_redirect_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_initial_wrong_port_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_initial_redirect_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
+        signin_initial_live_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
+        signin_reload_live_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 2 },
+        signin_reload_stale_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_generic_warning_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_ready_history_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2 },
+        signin_reload_handoff_untrusted_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_reload_handoff_rate_limit_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 2 },
+        signin_reload_handoff_generic_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        signin_reload_handoff_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 2 },
+        signin_reload_stalled_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_stalled_rate_limit_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 120 },
+        signin_reload_ready_then_request_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_handoff_history_403: { status: true, saved: true, closed: 1, researchNavigations: 1, risk: null, elapsed: 2.5 },
+        signin_reload_handoff_history_deadline_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 3 },
+        signin_reload_final_wire_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 120 },
+        signin_reload_final_wire_denial_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 120 },
+        ...Object.fromEntries(['nonstring', 'syntax', 'shape', 'bodytype', 'nonfinite', 'boolean', 'oversize'].map(kind => [
+          `signin_reload_handoff_wire_${kind}_403`,
+          { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 2 },
+        ])),
+        signin_dom_retry: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 0 },
         signin_blocked_prompt_403: { status: 2, saved: false, closed: 1, researchNavigations: 0, risk: 'Cooldown', elapsed: 0 },
         signin_manual_timeout_403: { status: false, saved: false, closed: 1, researchNavigations: 0, risk: null, elapsed: 600 },
         cookie_homepage_timeout: { status: false, saved: false, closed: 1, researchNavigations: 1, risk: null, elapsed: 600 },

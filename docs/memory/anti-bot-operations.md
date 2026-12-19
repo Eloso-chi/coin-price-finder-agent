@@ -73,10 +73,15 @@ invariant in rollback mode.
    Explicit access denials override challenge wording. Confirmed denials,
    HTTP 429, and hard security-page warnings (including identifiable hard
    warnings in completed, trusted HTTP 403s) persist Cooldown and exit 2.
-   An inconclusive HTTP 403 (response not completed, unreadable, untrusted
-   origin, or unrecognized, including generic retry/security wording alone)
-   stops with exit 2 and a redacted reason without writing risk state.
-   Neither outcome is cleared by a later ready page; no retry is attempted.
+   A completed but unrecognized 403 on the initial trusted sign-in document
+   (including generic retry/security wording alone) leaves the browser open
+   for up to 120 seconds so the user can refresh it. Live warning and document
+   checks run in a Chromium-isolated JavaScript world. The helper waits for a new
+   successful main document on an allowed HTTPS eBay origin and does not
+   navigate or retry on its own. Incomplete, unreadable, untrusted, or repeated
+   inconclusive 403s stop with exit 2 and do not write risk state. A recovery
+   timeout also stops without writing risk state. Observed hard blocks still
+   take precedence, even if a later page looks ready.
    The helper opens Research at most once when needed and never refreshes a
    challenge. The user may operate the visible verification page manually;
    this does not authorize automated solving, refreshes, retries, or bypasses.

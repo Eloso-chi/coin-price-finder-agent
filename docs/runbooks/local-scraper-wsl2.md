@@ -188,11 +188,19 @@ ordinary sign-in URL is not sufficient. You may operate that page manually;
 the helper does not solve, refresh, or retry it. Explicit access denials,
 HTTP 429, and hard security-page warnings (including identifiable hard
 warnings in completed, trusted HTTP 403s) still persist Cooldown and stop
-with exit 2. An inconclusive HTTP 403, including generic retry or security
-wording alone, stops with exit 2, logs a redacted reason, and leaves Cooldown
-unchanged. Inspect the failed
-handoff before attempting another login; there is no automatic retry.
-Either outcome remains a stop even if a later page looks ready.
+with exit 2. If the initial trusted sign-in document returns a completed
+but unrecognized 403, the terminal prints `[risk:WAITING]`. Use the reload
+button in the browser **inside noVNC**, not in the outer Chrome window.
+You have 120 seconds for a new, successful main document to become ready on
+`https://signin.ebay.com`, `https://www.ebay.com`, or `https://ebay.com`
+(effective port 443). After it is ready, finish signing in and press Enter
+in the terminal. The helper checks the live sign-in page and queued navigation
+evidence again before Research verification. A generic warning at that point
+stops for manual review without changing Cooldown. The helper never refreshes
+automatically. Other inconclusive 403s, a recovery timeout, or a main-document
+redirect outside those origins stop with exit 2 and leave Cooldown unchanged,
+even if a later page looks ready. Explicit denials, rate limits, and identifiable
+hard warnings still take precedence.
 Unconfirmed access times out without saving cookies. If verification returns
 during cookie retrieval, it must clear within the same 600-second deadline
 and cookies are retrieved again before writing.
